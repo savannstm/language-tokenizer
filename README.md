@@ -66,7 +66,7 @@ If it's never called, the best dictionary actually compiled in is picked automat
 
 The directory a path points at is a Lindera-built dictionary (`dict.trie`, `dict.words`, `dict.vals`, `matrix.mtx`, etc.) - not a raw MeCab dictionary source. Get one of:
 
-- **Pre-built** - the [Lindera releases page](https://github.com/lindera/lindera/releases) publishes ready-to-use `lindera-<dictionary>-<version>.zip` archives (e.g. `lindera-ipadic-neologd-5.3.0.zip`, `lindera-cc-cedict-5.3.0.zip`, `lindera-ko-dic-5.3.0.zip`) for every tagged release - grab the version matching this crate's `lindera` dependency and unzip it. This is the easiest route and needs no build tooling.
+- **Pre-built** - the [Lindera releases page](https://github.com/lindera/lindera/releases) publishes ready-to-use `lindera-<dictionary>-<version>.zip` archives (e.g. `lindera-ipadic-neologd-6.2.0.zip`, `lindera-cc-cedict-6.2.0.zip`, `lindera-ko-dic-6.2.0.zip`) for every tagged release - grab the version matching this crate's `lindera` dependency and unzip it. This is the easiest route and needs no build tooling.
 - **Built yourself** - install [`lindera-cli`](https://github.com/lindera/lindera/tree/main/lindera-cli) (`cargo install lindera-cli`) and run its `build` subcommand against a raw dictionary source: [mecab-ipadic-neologd](https://github.com/neologd/mecab-ipadic-neologd) for Japanese's extended dictionary (plain [ipadic](https://github.com/lindera/lindera/tree/main/lindera-ipadic) and [unidic](https://github.com/lindera/lindera/tree/main/lindera-unidic) are also options), [CC-CEDICT-MeCab](https://github.com/lindera/CC-CEDICT-MeCab) for Chinese, and [mecab-ko-dic](https://bitbucket.org/eunjeon/mecab-ko-dic/) for Korean.
 
 ## Features
@@ -94,4 +94,4 @@ No tokenizer is available by default, you should opt-in everything manually with
 
 ## License
 
-Project is licensed under WTFPL.
+Project is licensed under [WTFPL](https://www.wtfpl.net/).

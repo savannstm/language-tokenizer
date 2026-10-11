@@ -1,4 +1,4 @@
-#![warn(clippy::all, clippy::pedantic)]
+#![warn(clippy::all, clippy::pedantic, clippy::nursery)]
 #![doc = include_str!("../README.md")]
 
 #[cfg(feature = "icu")]
@@ -239,13 +239,13 @@ pub enum Error {
     NoDictionary(Algorithm),
 }
 
-/// Specifies mode for matching text in [`match_text`] function.
+/// Specifies mode for matching text in [`find_match`] and [`find_all_matches`] functions.
 ///
 /// # Variants
 ///
 /// - [`MatchMode::Exact`] - tokens are matched for exact similarity.
 /// - [`MatchMode::Fuzzy`] - tokens are matched fuzzily. This variant holds fuzzy match threshold as [`f64`].
-/// - [`MatchMode::Exact`] - tokens are matches for exact similarity, and if match failed, tokens are matched fuzzily. This variant holds fuzzy match threshold as [`f64`].
+/// - [`MatchMode::Both`] - tokens are matches for exact similarity, and if match failed, tokens are matched fuzzily. This variant holds fuzzy match threshold as [`f64`].
 ///
 /// # Note
 ///
@@ -299,8 +299,8 @@ impl Serialize for MatchResult {
         S: Serializer,
     {
         match *self {
-            MatchResult::Exact((a, b)) => (a, b).serialize(serializer),
-            MatchResult::Fuzzy((a, b), score) => (a, b, score).serialize(serializer),
+            MatchResult::Exact { offset, len } => (offset, len).serialize(serializer),
+            MatchResult::Fuzzy { offset, len, score } => (offset, len, score).serialize(serializer),
         }
     }
 }
@@ -324,13 +324,13 @@ impl<'de> Deserialize<'de> for MatchResult {
             where
                 A: SeqAccess<'de>,
             {
-                let a: usize = seq.next_element()?.ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                let b: usize = seq.next_element()?.ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                let offset: u32 = seq.next_element()?.ok_or_else(|| de::Error::invalid_length(0, &self))?;
+                let len: u32 = seq.next_element()?.ok_or_else(|| de::Error::invalid_length(1, &self))?;
 
                 if let Some(score) = seq.next_element::<f64>()? {
-                    Ok(MatchResult::Fuzzy((a, b), score))
+                    Ok(MatchResult::Fuzzy { offset, len, score })
                 } else {
-                    Ok(MatchResult::Exact((a, b)))
+                    Ok(MatchResult::Exact { offset, len })
                 }
             }
         }
@@ -351,13 +351,13 @@ impl Serialize for MatchMode {
                 tup.serialize_element(&0u8)?;
                 tup.serialize_element(&0.0f64)?;
             }
-            MatchMode::Fuzzy(v) => {
+            MatchMode::Fuzzy { threshold } => {
                 tup.serialize_element(&1u8)?;
-                tup.serialize_element(&v)?;
+                tup.serialize_element(&threshold)?;
             }
-            MatchMode::Both(v) => {
+            MatchMode::Both { threshold } => {
                 tup.serialize_element(&2u8)?;
-                tup.serialize_element(&v)?;
+                tup.serialize_element(&threshold)?;
             }
         }
         tup.end()
@@ -389,8 +389,8 @@ impl<'de> Deserialize<'de> for MatchMode {
 
                 match tag {
                     0 => Ok(MatchMode::Exact),
-                    1 => Ok(MatchMode::Fuzzy(value)),
-                    2 => Ok(MatchMode::Both(value)),
+                    1 => Ok(MatchMode::Fuzzy { threshold: value }),
+                    2 => Ok(MatchMode::Both { threshold: value }),
                     _ => Err(de::Error::custom(format!("invalid MatchMode tag: {}", tag))),
                 }
             }
@@ -404,9 +404,9 @@ impl<'de> Deserialize<'de> for MatchMode {
 fn normalize_punctuation(s: &str) -> String {
     s.chars()
         .map(|c| match c as u32 {
-            0x2010..=0x2015 => '\'',
+            0x2010..=0x2015 => '-',
             0x201C..=0x201F => '"',
-            0x2018..=0x201B => '-',
+            0x2018..=0x201B => '\'',
             _ => c,
         })
         .collect()
@@ -549,6 +549,7 @@ fn tokenize_southeast_asian(text: &str, _algorithm: Algorithm) -> Vec<Token> {
 /// # Errors
 ///
 /// - [`Error::NoTokenizer`] - no tokenizer was found. No tokenizers are enabled by default, you need to explicitly enable the desired ones with cargo features.
+/// - [`Error::NoDictionary`] - a Lindera-backed CJK tokenizer has no usable dictionary: no path was set with `set_dictionary_path` (and no matching `*-embed-*` feature is enabled), or the path doesn't point at a valid dictionary.
 ///
 /// # Example
 ///
@@ -748,4 +749,18 @@ pub fn find_all_matches(haystack: &[Token], needle: &[Token], mode: MatchMode, p
     }
 
     results
+}
+
+#[cfg(all(test, feature = "snowball"))]
+mod tests {
+    use super::normalize_punctuation;
+
+    #[test]
+    fn typographic_punctuation_maps_to_ascii() {
+        // Dashes U+2010..U+2015 -> `-`, single quotes U+2018..U+201B -> `'`, double quotes U+201C..U+201F -> `"`.
+        assert_eq!(
+            normalize_punctuation("\u{2010}\u{2015}\u{2018}\u{2019}\u{201B}\u{201C}\u{201F}"),
+            "--'''\"\""
+        );
+    }
 }
