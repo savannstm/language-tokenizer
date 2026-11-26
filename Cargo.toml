@@ -3,7 +3,7 @@ name = "language-tokenizer"
 version = "0.4.2"
 authors = ["savannstm <savannstm@gmail.com>"]
 edition = "2024"
-description = "Text tokenizer for linguistic purposes, such as text matching. Supports more than 40 languages, including English, French, Russian, Japanese, Thai etc."
+description = "Text tokenizer for linguistic purposes, such as text matching. Supports more than 35 languages, including English, French, Russian, Japanese, Thai etc."
 documentation = "https://docs.rs/language-tokenizer"
 homepage = "https://crates.io/crates/language-tokenizer"
 repository = "https://github.com/savannstm/language-tokenizer"
@@ -12,7 +12,7 @@ rust-version = "1.89.0"
 license = "WTFPL"
 keywords = ["tokenizer", "text", "linguistic", "language", "segmenter"]
 categories = ["text-processing"]
-exclude = ["/.gitignore", "/.rustfmt.toml"]
+exclude = ["/.gitignore", "/rustfmt.toml"]
 
 [features]
 full = [
@@ -25,8 +25,13 @@ full = [
 
 snowball = ["dep:waken_snowball", "dep:unicode-normalization", "dep:unicode-segmentation"]
 
-lindera = ["dep:lindera"]
-icu = ["dep:icu_segmenter", "icu_segmenter/compiled_data"]
+lindera = ["dep:lindera", "dep:unicode-normalization", "dep:unicode-segmentation"]
+icu = [
+    "dep:icu_segmenter",
+    "icu_segmenter/compiled_data",
+    "dep:unicode-normalization",
+    "dep:unicode-segmentation",
+]
 
 japanese-lindera = ["lindera"]
 chinese-lindera = ["lindera"]
@@ -41,18 +46,15 @@ japanese-lindera-embed-unidic = ["japanese-lindera", "lindera/embed-unidic"]
 chinese-lindera-embed = ["chinese-lindera", "lindera/embed-cc-cedict"]
 korean-lindera-embed = ["korean-lindera", "lindera/embed-ko-dic"]
 
-southeast-asian = ["icu", "icu_segmenter/lstm"]
+southeast-asian = ["icu", "icu_segmenter/lstm", "icu_segmenter/auto"]
 
 serde = ["dep:serde"]
 
 [dependencies]
 icu_segmenter = { version = "2.4.0", optional = true }
 lindera = { version = "7.0.0", optional = true }
-num_enum = "0.7.6"
 serde = { version = "1.0.229", optional = true, features = ["derive"] }
 strsim = "0.11.1"
-strum_macros = "0.28.0"
-thiserror = "2.0.21"
 unicode-normalization = { version = "0.1.26", optional = true }
 unicode-segmentation = { version = "1.13.3", optional = true }
 waken_snowball = { version = "0.1.0", optional = true }

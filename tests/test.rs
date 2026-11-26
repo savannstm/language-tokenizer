@@ -124,7 +124,7 @@ text_match_tests! {
         permissive_match: false,
     },
     #[cfg(any(
-        feature = "japanese-icu",
+        all(feature = "japanese-icu", not(feature = "japanese-lindera")),
         feature = "japanese-lindera-embed-ipadic",
         feature = "japanese-lindera-embed-ipadic-neologd",
         feature = "japanese-lindera-embed-unidic",
@@ -142,7 +142,10 @@ text_match_tests! {
         should_match: true,
         permissive_match: false,
     },
-    #[cfg(any(feature = "chinese-icu", feature = "chinese-lindera-embed"))]
+    #[cfg(any(
+        all(feature = "chinese-icu", not(feature = "chinese-lindera")),
+        feature = "chinese-lindera-embed",
+    ))]
     chinese_to_english_fuzzy_translation {
         term: "机器学习",
         term_translation: "machine learning",
@@ -338,7 +341,7 @@ fn find_all_matches_reports_char_offsets_of_every_match() {
         let haystack = tokenize(haystack, Algorithm::English, false).unwrap();
         let needle = tokenize(needle, Algorithm::English, false).unwrap();
 
-        for mode in [MatchMode::Exact, MatchMode::Fuzzy {threshold: 1.0}] {
+        for mode in [MatchMode::Exact, MatchMode::Fuzzy { threshold: 1.0 }] {
             let results = find_all_matches(&haystack, &needle, Algorithm::English, mode, false);
             assert_eq!(match_offsets(&results), expected, "mode {mode:?}");
         }
@@ -353,8 +356,8 @@ fn find_match_rejects_empty_and_oversized_needles() {
 
     for mode in [
         MatchMode::Exact,
-        MatchMode::Fuzzy {threshold: 0.0},
-        MatchMode::Both {threshold: 0.0},
+        MatchMode::Fuzzy { threshold: 0.0 },
+        MatchMode::Both { threshold: 0.0 },
     ] {
         assert!(find_match(&[], &needle, Algorithm::English, mode, false).is_none());
         assert!(find_match(&haystack, &needle, Algorithm::English, mode, false).is_none());
@@ -393,7 +396,13 @@ fn token_positions_and_match_length_cover_the_original_text() {
         Some(MatchResult::Exact { offset: 11, len: 14 })
     );
     assert_eq!(
-        find_match(&haystack, &needle, Algorithm::English, MatchMode::Fuzzy { threshold: 1.0 }, false),
+        find_match(
+            &haystack,
+            &needle,
+            Algorithm::English,
+            MatchMode::Fuzzy { threshold: 1.0 },
+            false
+        ),
         Some(MatchResult::Fuzzy {
             offset: 11,
             len: 14,
@@ -408,7 +417,10 @@ fn both_mode_finds_fuzzy_matches_before_exact_ones() {
     let needle = tokenize("color", Algorithm::English, false).unwrap();
     let mode = MatchMode::Both { threshold: 0.8 };
 
-    assert_eq!(match_offsets(&find_all_matches(&haystack, &needle, Algorithm::English, mode, false)), [0, 9]);
+    assert_eq!(
+        match_offsets(&find_all_matches(&haystack, &needle, Algorithm::English, mode, false)),
+        [0, 9]
+    );
     // A single match still prefers the exact one.
     assert_eq!(
         find_match(&haystack, &needle, Algorithm::English, mode, false),
@@ -465,4 +477,278 @@ fn irish_mutations_keep_capitals_on_their_letters() {
     let tokens = tokenize("nAthair nathair", Algorithm::Irish, false).unwrap();
     assert_eq!(tokens[0].text, "athair");
     assert_ne!(tokens[1].text, "athair");
+}
+
+fn texts(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Vec<String> {
+    tokenize(text, algorithm, case_sensitive)
+        .unwrap()
+        .into_iter()
+        .map(|token| token.text)
+        .collect()
+}
+
+#[test]
+fn words_the_stemmer_would_erase_are_kept() {
+    let cases = [
+        (Algorithm::Nepali, "छ", "छ"),
+        (Algorithm::Porter, "S", "s"),
+        (Algorithm::Arabic, "\u{640}", "\u{640}"),
+        (Algorithm::Yiddish, "\u{5b4}", "\u{5b4}"),
+    ];
+
+    for (algorithm, text, expected) in cases {
+        assert_eq!(texts(text, algorithm, false), [expected], "{algorithm:?}");
+    }
+
+    assert_eq!(texts("S", Algorithm::Porter, true), ["S"]);
+}
+
+#[test]
+fn spellings_of_the_same_words_give_the_same_tokens() {
+    let cases = [
+        (
+            Algorithm::Italian,
+            "l'amico dell\u{2019}arte UN'amica",
+            "amico arte amica",
+        ),
+        (Algorithm::Catalan, "l'home d\u{2019}aigua", "home aigua"),
+        (
+            Algorithm::English,
+            "co\u{ad}operation e\u{2060}mail",
+            "cooperation email",
+        ),
+        (Algorithm::English, "don\u{2bc}t \u{2bc}tis", "don't tis"),
+        (Algorithm::Russian, "мо\u{301}ре", "море"),
+        (Algorithm::Russian, "бо\u{300}льшой ше\u{300}сть", "большой шесть"),
+        (
+            Algorithm::Armenian,
+            "Ի\u{55e}նչ ասա\u{55b} ապրե\u{55c}ս",
+            "ինչ ասա ապրես",
+        ),
+        (Algorithm::Armenian, "և տերևները", "ԵՎ ՏԵՐԵՎՆԵՐԸ"),
+        (
+            Algorithm::Hindi,
+            "क\u{94d}\u{200d}ष क\u{94d}\u{200c}ष",
+            "क\u{94d}ष क\u{94d}ष",
+        ),
+        (
+            Algorithm::Italian,
+            "anch'io tutt'altro senz'altro nient'altro quand'ero",
+            "io altro altro altro ero",
+        ),
+        (
+            Algorithm::French,
+            "jusqu'aux lorsqu'elle puisqu'on quoiqu'il",
+            "aux elle on il",
+        ),
+        (Algorithm::Esperanto, "l' L\u{2019} l\u{2bc}", "la la la"),
+        (
+            Algorithm::Irish,
+            "an t-uisce ár n\u{2010}athair",
+            "AN tUISCE ár nAthair",
+        ),
+        (Algorithm::Irish, "AN T-UISCE", "an uisce"),
+    ];
+
+    for (algorithm, text, plain) in cases {
+        assert_eq!(
+            texts(text, algorithm, false),
+            texts(plain, algorithm, false),
+            "{algorithm:?} {text}"
+        );
+    }
+
+    // A hyphenated `t` before a consonant is a word of its own, and `l'` is only dropped where it is elided.
+    assert_eq!(texts("t-bone", Algorithm::Irish, false).len(), 2);
+    assert_eq!(texts("L'Amico", Algorithm::Italian, true), ["Amic"]);
+}
+
+#[test]
+fn case_sensitive_german_capitals_stay_on_their_letters() {
+    assert_eq!(
+        texts("Fu\u{df}Ball STRA\u{1e9e}E MaeUSE AEpfel", Algorithm::German, true),
+        ["FussBall", "STRASS", "MaUS", "Apfel"]
+    );
+    assert_eq!(texts("GRO\u{1e9e}", Algorithm::English, true), ["GRO\u{1e9e}"]);
+}
+
+#[test]
+fn leading_apostrophes_are_outside_the_token() {
+    let tokens = tokenize("\u{2bc}tis \u{2bc}tis", Algorithm::English, false).unwrap();
+    let positions: Vec<_> = tokens.iter().map(|t| (t.start, t.len)).collect();
+
+    assert_eq!(positions, [(1, 3), (6, 3)]);
+}
+
+#[test]
+fn capitals_stay_on_their_letters_after_a_removed_prefix() {
+    assert_eq!(texts("DiJakarta", Algorithm::Indonesian, true), ["Jakarta"]);
+    assert_eq!(texts("geWERKT", Algorithm::Dutch, true), ["WERK"]);
+}
+
+#[test]
+fn greek_final_sigma_matches_permissively() {
+    let haystack = tokenize("ΚΩΣ", Algorithm::Greek, true).unwrap();
+    let needle = tokenize("κως", Algorithm::Greek, true).unwrap();
+
+    assert!(find_match(&haystack, &needle, Algorithm::Greek, MatchMode::Exact, true).is_some());
+}
+
+#[test]
+fn overlong_words_are_not_stemmed() {
+    let word = "a".repeat(2000) + "ing";
+
+    assert_eq!(texts(&word, Algorithm::English, false), [word.as_str()]);
+}
+
+fn token(text: &str) -> Token {
+    Token {
+        text: text.to_owned(),
+        start: 0,
+        len: text.chars().count() as u32,
+    }
+}
+
+#[test]
+fn permissive_matching_compares_capital_positions() {
+    let cases = [
+        ("IPHONE", "iPhone", true),
+        ("IPhone", "Iphone", true),
+        ("iPhone", "Iphone", false),
+        ("aBc", "abC", false),
+    ];
+
+    for (haystack, needle, expected) in cases {
+        let found = find_match(
+            &[token(haystack)],
+            &[token(needle)],
+            Algorithm::English,
+            MatchMode::Exact,
+            true,
+        );
+
+        assert_eq!(found.is_some(), expected, "{haystack} {needle}");
+    }
+}
+
+#[test]
+fn fuzzy_matching_rejects_a_wholly_different_word() {
+    let haystack = ["alpha", "bravo", "delta", "gamma", "omega", "zzz"].map(token);
+    let needle = ["alpha", "bravo", "delta", "gamma", "omega", "cat"].map(token);
+    let find = |threshold| {
+        find_match(
+            &haystack,
+            &needle,
+            Algorithm::English,
+            MatchMode::Fuzzy { threshold },
+            false,
+        )
+    };
+
+    // The average, 5/6, passes the threshold, the last word doesn't pass on its own.
+    assert!(find(0.8).is_none());
+    // A threshold of zero accepts anything.
+    assert!(find(0.0).is_some());
+}
+
+#[test]
+fn every_snowball_algorithm_stems_its_language() {
+    let cases = [
+        (Algorithm::Arabic, "المكتبات", "مكتب"),
+        (Algorithm::Armenian, "հայաստանի", "հայաստ"),
+        (Algorithm::Basque, "etxeetan", "etxe"),
+        (Algorithm::Catalan, "cantaven", "cant"),
+        (Algorithm::Danish, "husene", "hus"),
+        (Algorithm::Dutch, "huizen", "huis"),
+        (Algorithm::DutchPorter, "lichamelijk", "licham"),
+        (Algorithm::English, "generously", "generous"),
+        (Algorithm::Esperanto, "amikojn", "amik"),
+        (Algorithm::Estonian, "majadesse", "maja"),
+        (Algorithm::Finnish, "taloissamme", "talo"),
+        (Algorithm::French, "continuellement", "continuel"),
+        (Algorithm::German, "künstlichen", "kunstlich"),
+        (Algorithm::Greek, "ανθρώπων", "ανθρωπ"),
+        (Algorithm::Hindi, "लड़कियों", "लड\u{93c}क"),
+        (Algorithm::Hungarian, "házakban", "ház"),
+        (Algorithm::Indonesian, "pembelajaran", "ajar"),
+        (Algorithm::Irish, "mBád", "bád"),
+        (Algorithm::Italian, "velocemente", "veloc"),
+        (Algorithm::Lithuanian, "namuose", "nam"),
+        (Algorithm::Lovins, "sitting", "sit"),
+        (Algorithm::Nepali, "किताबहरू", "किताब"),
+        (Algorithm::Norwegian, "maskinene", "maskin"),
+        (Algorithm::Porter, "generalizations", "gener"),
+        (Algorithm::Portuguese, "computadores", "comput"),
+        (Algorithm::Romanian, "naţiune", "națiun"),
+        (Algorithm::Russian, "искусственный", "искусствен"),
+        (Algorithm::Serbian, "градовима", "gradov"),
+        (Algorithm::Spanish, "computadoras", "comput"),
+        (Algorithm::Swedish, "flickorna", "flick"),
+        (Algorithm::Tamil, "பள்ளிகளில்", "பள\u{bcd}ளி"),
+        (Algorithm::Turkish, "evlerimizden", "ev"),
+        (Algorithm::Yiddish, "ביכער", "ביכ"),
+    ];
+
+    for (algorithm, word, expected) in cases {
+        assert_eq!(texts(word, algorithm, false), [expected], "{algorithm}");
+    }
+}
+
+#[test]
+fn serbian_cyrillic_digraphs_keep_their_case() {
+    assert_eq!(
+        texts("Љубав ЉУБАВ ЉуБав КЊИГА ЏЕМ ПРИЈАТЕЉ ЉЕПОТА", Algorithm::Serbian, true),
+        ["Ljubav", "LJUBAV", "LjuBav", "KNJIG", "DŽEM", "PRIJATELJ", "LEPOT"]
+    );
+
+    let cyrillic = tokenize("ЉУБАВ", Algorithm::Serbian, true).unwrap();
+    let latin = tokenize("LJUBAV", Algorithm::Serbian, true).unwrap();
+    assert!(find_match(&cyrillic, &latin, Algorithm::Serbian, MatchMode::Exact, true).is_some());
+}
+
+#[test]
+fn dotted_capital_i_keeps_capitals_aligned_outside_turkish() {
+    assert_eq!(
+        texts("İSTANBUL İstanbul İnGilizce", Algorithm::English, true),
+        ["İSTANBUL", "İstanbul", "İnGilizc"]
+    );
+}
+
+#[test]
+fn multi_word_compatibility_ligatures_split_and_stem() {
+    let haystack = tokenize("محمد ﷺ رسول", Algorithm::Arabic, false).unwrap();
+    let needle = tokenize("صلى الله عليه وسلم", Algorithm::Arabic, false).unwrap();
+
+    assert_eq!(
+        find_match(&haystack, &needle, Algorithm::Arabic, MatchMode::Exact, false),
+        Some(MatchResult::Exact { offset: 5, len: 1 })
+    );
+}
+
+#[test]
+fn esperanto_unspaced_elisions_and_reversed_quotes_match() {
+    assert_eq!(
+        texts("de l'mondo", Algorithm::Esperanto, false),
+        texts("de la mondo", Algorithm::Esperanto, false)
+    );
+    assert_eq!(
+        texts("L'Amo", Algorithm::Esperanto, true),
+        texts("La Amo", Algorithm::Esperanto, true)
+    );
+    assert_eq!(
+        texts("l\u{201b}école c\u{201a}est", Algorithm::French, false),
+        texts("l'école c'est", Algorithm::French, false)
+    );
+}
+
+#[test]
+fn yiddish_digraphs_and_clitics_normalize_together() {
+    assert_eq!(
+        texts(
+            "ײ\u{5b4}דיש ײדיש כ'הא\u{5b8}ב ס\u{5f3}איז מ'קען",
+            Algorithm::Yiddish,
+            false
+        ),
+        texts("יי\u{5b4}דיש יידיש הא\u{5b8}ב איז קען", Algorithm::Yiddish, false)
+    );
 }

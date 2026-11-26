@@ -2,7 +2,10 @@
 #![cfg(all(
     feature = "japanese-lindera",
     not(feature = "japanese-lindera-embed-unidic"),
-    any(feature = "japanese-lindera-embed-ipadic", feature = "japanese-lindera-embed-ipadic-neologd"),
+    any(
+        feature = "japanese-lindera-embed-ipadic",
+        feature = "japanese-lindera-embed-ipadic-neologd"
+    ),
 ))]
 
 use language_tokenizer::{Algorithm, Error, JapaneseDictionaryKind, set_japanese_embedded_dictionary, tokenize};

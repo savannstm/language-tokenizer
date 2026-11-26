@@ -19,11 +19,10 @@ fn assert_loads_from(algorithm: Algorithm, text: &str, path: &str) {
 fn missing_japanese_path_is_no_dictionary() {
     let path = "/nonexistent/a#b";
 
-    // `None` neither sets nor clears a path, and only the first path counts.
-    assert!(!set_dictionary_path(Algorithm::Japanese, None));
+    // The last path wins while no dictionary has loaded, even after a failed load.
+    assert!(set_dictionary_path(Algorithm::Japanese, Some(PathBuf::from("/other"))));
+    assert_loads_from(Algorithm::Japanese, "日本語", "/other");
     assert!(set_dictionary_path(Algorithm::Japanese, Some(PathBuf::from(path))));
-    assert!(!set_dictionary_path(Algorithm::Japanese, Some(PathBuf::from("/other"))));
-    assert!(!set_dictionary_path(Algorithm::Japanese, None));
 
     assert_loads_from(Algorithm::Japanese, "日本語", path);
 }

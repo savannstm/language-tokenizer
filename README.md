@@ -12,6 +12,12 @@ For processing CJK languages it uses `lindera` crate, which provides multiple di
 
 For processing Southeast Asian languages, it uses ICU LSTM segmentation.
 
+Lindera-backed Japanese tokens are the dictionary base form (`飲んだ` becomes `飲む` and `だ`), so inflected words match; words the dictionary doesn't know stay as written. Chinese, Korean, Southeast Asian and ICU-backed Japanese text is only segmented, not stemmed, and ICU's segmentation of Chinese and Japanese is noticeably coarser or finer than a Lindera dictionary's in places.
+
+Lindera's Japanese and Chinese dictionaries split at `.`, `,` and `'` (`3.14` becomes `3` and `14`, `don't` becomes `don` and `t`), while ICU keeps such words whole.
+
+Every tokenizer drops punctuation and spaces and normalizes Unicode, while token positions refer to the original text. CJK text is normalized with NFKC (`ＡＢＣ` becomes `ABC`, `ｶﾞ` becomes `ガ`), Southeast Asian text with NFC.
+
 ## Example
 
 Tokenizing text is simple as:
@@ -47,7 +53,7 @@ assert!(find_match(&haystack, &needle, Algorithm::English, MatchMode::Exact, fal
 
 ### CJK dictionaries
 
-Lindera-backed CJK tokenizers (`japanese-lindera`, `chinese-lindera`, `korean-lindera`) load their dictionary from a filesystem path at runtime by default - nothing is embedded in the binary unless you opt into one of the `*-embed-*` features. Point a language at a dictionary directory with `set_dictionary_path` before tokenizing text in that language. Only the first path counts, and only before the language's dictionary is loaded; the function returns `true` if the path was applied. Each dictionary is loaded once and shared by all threads:
+Lindera-backed CJK tokenizers (`japanese-lindera`, `chinese-lindera`, `korean-lindera`) load their dictionary from a filesystem path at runtime by default - nothing is embedded in the binary unless you opt into one of the `*-embed-*` features. Point a language at a dictionary directory with `set_dictionary_path` before tokenizing text in that language. The last call wins until the language's dictionary is loaded, so a wrong path can be corrected; the function returns `true` if the path was applied. Each dictionary is loaded once and shared by all threads:
 
 ```rust,no_run
 # #[cfg(feature = "japanese-lindera")]
@@ -61,7 +67,7 @@ let tokens = tokenize("日本語の文章です", Algorithm::Japanese, false).un
 # }
 ```
 
-Passing `None` (or never calling `set_dictionary_path` for a language at all) falls back to that language's embedded dictionary, if the crate was built with a matching `*-embed-*` feature - otherwise `tokenize` returns `Error::NoDictionary`, which carries the language and the cause.
+Passing `None` clears the path. A language without a path falls back to that language's embedded dictionary, if the crate was built with a matching `*-embed-*` feature - otherwise `tokenize` returns `Error::NoDictionary`, which carries the language and the cause.
 
 Japanese can have more than one embedded dictionary compiled in at once - `japanese-lindera-embed-ipadic`, `-ipadic-neologd`, and `-unidic` are independent, additive features. Which one is actually used as the fallback is a runtime choice, made with `set_japanese_embedded_dictionary`:
 
@@ -74,7 +80,7 @@ set_japanese_embedded_dictionary(JapaneseDictionaryKind::Unidic);
 # }
 ```
 
-Like `set_dictionary_path`, it only works once, before the Japanese dictionary is loaded, and returns `true` if applied. If it's never called, the best dictionary actually compiled in is picked automatically, preferring `ipadic-neologd` > `unidic` > `ipadic`.
+Like `set_dictionary_path`, it works until the Japanese dictionary is loaded, and returns `true` if applied. If it's never called, the best dictionary actually compiled in is picked automatically, preferring `ipadic-neologd` > `unidic` > `ipadic`.
 
 The directory a path points at is a Lindera-built dictionary (`dict.trie`, `dict.words`, `dict.vals`, `matrix.mtx`, etc.) - not a raw MeCab dictionary source. Get one of:
 
@@ -97,6 +103,8 @@ No tokenizer is available by default, you should opt-in everything manually with
 - `japanese-lindera-embed-ipadic` / `japanese-lindera-embed-ipadic-neologd` / `japanese-lindera-embed-unidic` - Additive on top of `japanese-lindera`: bundles the named dictionary into the binary as a compile-time fallback for when no path is set at runtime. Any combination may be enabled at once - `set_japanese_embedded_dictionary` picks which one is used at runtime (see above). **`ipadic-neologd` alone adds well over a gigabyte to the binary and is slow to compile - reach for a runtime path, `ipadic`, or ICU instead unless you specifically need its slang/neologism coverage.**
 - `chinese-lindera-embed` - Additive on top of `chinese-lindera`: bundles `cc-cedict`.
 - `korean-lindera-embed` - Additive on top of `korean-lindera`: bundles `ko-dic`.
+
+- `lindera` / `icu` - Base features, enabled by the ones above. On their own they add no tokenizer.
 
 - `southeast-asian` - Enables tokenization for Southeast Asian languages, such as Burmese, Khmer, Lao, and Thai using LSTM.
 
