@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      startsWith(github.event.workflow_run.head_commit.message, 'Release v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Verify release commit and publish archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          SUBJECT=${MESSAGE%%$'\n'*}
+          [[ "$SUBJECT" == "Release v$VERSION" ]] || { echo "Expected release subject Release v$VERSION"; exit 1; }
+          TAG="v$VERSION"
+          cat > notes.md <<'EOF'
+          Prebuilt libraries are attached. See the [README.md](https://github.com/@REPO@/blob/@TAG@/README.md) for usage.
+
+          | Archive | Contents |
+          | --- | --- |
+          | `language-tokenizer-x86_64-unknown-linux-gnu-std.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer.h` |
+          | `language-tokenizer-x86_64-pc-windows-msvc-std.tar.gz` | Windows x86_64 C library: `language_tokenizer.dll`, `language_tokenizer.dll.lib`, `language_tokenizer.lib`, `language_tokenizer.pdb`, header |
+          | `language-tokenizer-wasm.tar.gz` | Wasm package for `--target web` |
+          | `language_tokenizer-*-cp310-abi3-win_amd64.whl` | Python 3.10+ Windows x86-64 bindings; runtime CJK dictionaries |
+          | `language_tokenizer-*-cp310-abi3-manylinux_2_17_x86_64*.whl` | Python 3.10+ Linux x86-64 bindings; runtime CJK dictionaries |
+
+          Each archive includes LICENSE.md. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
+          EOF
+          sed -i "s|@REPO@|$GH_REPO|g; s|@TAG@|$TAG|g" notes.md
+          gh run download "$RUN_ID" --pattern 'dist-*' --dir dist
+          mkdir assets
+          find dist -name '*.tar.gz' -exec mv -t assets {} +
+          find dist -name '*.whl' -exec mv -t assets {} +
+          python3 -c 'import pathlib; wheels=list(pathlib.Path("assets").glob("*.whl")); assert len(wheels)==2; assert sum("-cp310-abi3-win_amd64.whl" in p.name for p in wheels)==1; assert sum("-cp310-abi3-manylinux_2_17_x86_64" in p.name for p in wheels)==1'
+          for wheel in assets/*.whl; do [[ "${wheel##*/}" == "language_tokenizer-${VERSION}-"* ]] || exit 1; done
+          archives=(assets/*.tar.gz)
+          [[ "${#archives[@]}" -eq 3 && -f "${archives[0]}" ]]
+          (cd assets && sha256sum *.tar.gz *.whl > SHA256SUMS.txt)
+          gh release create "$TAG" --target "$SHA" --notes-file notes.md assets/*

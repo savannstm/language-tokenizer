@@ -1,0 +1,45 @@
+[package]
+name = "language-tokenizer-wasm"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+description = "WebAssembly (wasm-bindgen) bindings for language-tokenizer."
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian"]
+snowball = ["language-tokenizer/snowball"]
+icu = ["language-tokenizer/icu"]
+japanese-icu = ["language-tokenizer/japanese-icu"]
+chinese-icu = ["language-tokenizer/chinese-icu"]
+southeast-asian = ["language-tokenizer/southeast-asian"]
+lindera = ["language-tokenizer/lindera"]
+lindera-bundle = ["language-tokenizer/lindera-bundle"]
+japanese-lindera = ["language-tokenizer/japanese-lindera"]
+chinese-lindera = ["language-tokenizer/chinese-lindera"]
+korean-lindera = ["language-tokenizer/korean-lindera"]
+japanese-lindera-embed-ipadic = ["japanese-lindera", "language-tokenizer/japanese-lindera-embed-ipadic"]
+japanese-lindera-embed-ipadic-neologd = [
+    "japanese-lindera",
+    "language-tokenizer/japanese-lindera-embed-ipadic-neologd",
+]
+japanese-lindera-embed-unidic = ["japanese-lindera", "language-tokenizer/japanese-lindera-embed-unidic"]
+chinese-lindera-embed = ["chinese-lindera", "language-tokenizer/chinese-lindera-embed"]
+korean-lindera-embed = ["korean-lindera", "language-tokenizer/korean-lindera-embed"]
+
+[dependencies]
+js-sys = "0.3.107"
+language-tokenizer = { path = "..", default-features = false }
+wasm-bindgen = "0.2.130"
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3.80"
+
+[lints]
+workspace = true

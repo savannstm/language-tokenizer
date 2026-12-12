@@ -67,7 +67,29 @@ fn japanese_widths_are_normalized_and_keep_original_positions() {
     assert_tokens(
         "ＡＢＣ、ｶﾞｽ か\u{3099}",
         Algorithm::Japanese,
-        &[("ABC", 0, 3), ("ガス", 4, 3), ("が", 8, 2)],
+        &[("abc", 0, 3), ("ガス", 4, 3), ("が", 8, 2)],
+    );
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn width_forms_fold_and_latin_case_follows_the_flag() {
+    assert_tokens(
+        "１０ ＡＢＣ か\u{ff9e}",
+        Algorithm::Thai,
+        &[("10", 0, 2), ("abc", 3, 3), ("が", 7, 2)],
+    );
+    assert_tokens("ǅ", Algorithm::Thai, &[("ǆ", 0, 1)]);
+    assert_eq!(tokenize("ＡＢＣ", Algorithm::Thai, true).unwrap(), ["ABC"]);
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn lao_sentence_is_segmented_into_words() {
+    assert_tokens(
+        "ສະບາຍດີ ພາສາລາວ",
+        Algorithm::Lao,
+        &[("ສະບາຍດ\u{eb5}", 0, 7), ("ພາສາ", 8, 4), ("ລາວ", 12, 3)],
     );
 }
 
@@ -75,7 +97,7 @@ fn japanese_widths_are_normalized_and_keep_original_positions() {
 #[test]
 fn splits_inside_an_unchanged_grapheme_keep_exact_positions() {
     // A stray nikhahit forces normalization, and the segmenter splits it off its Latin base.
-    assert_tokens("AN\u{e4d}", Algorithm::Thai, &[("AN", 0, 2), ("\u{e4d}", 2, 1)]);
+    assert_tokens("AN\u{e4d}", Algorithm::Thai, &[("an", 0, 2), ("\u{e4d}", 2, 1)]);
 }
 
 #[cfg(feature = "southeast-asian")]
@@ -108,4 +130,190 @@ fn burmese_and_khmer_drop_punctuation_and_segment_words() {
 #[test]
 fn halfwidth_hangul_composes_across_graphemes() {
     assert_tokens("\u{ffa1}\u{ffc2}", Algorithm::Japanese, &[("가", 0, 2)]);
+    assert_tokens("\u{ffa1}", Algorithm::Japanese, &[("\u{1100}", 0, 1)]);
+}
+
+#[test]
+fn empty_whitespace_and_punctuation_only_produce_no_tokens() {
+    let inputs = [
+        "",
+        "   \t\n\r\u{3000}",
+        "!@#$%^&*()_+-=[]{}|;':\",./<>?—–‘’“”«»、。「」『』【】・๏๚๛။၊។៕៖",
+    ];
+    let algorithms = [
+        #[cfg(feature = "southeast-asian")]
+        Algorithm::Thai,
+        #[cfg(feature = "southeast-asian")]
+        Algorithm::Burmese,
+        #[cfg(feature = "southeast-asian")]
+        Algorithm::Lao,
+        #[cfg(feature = "southeast-asian")]
+        Algorithm::Khmer,
+        #[cfg(all(feature = "japanese-icu", not(feature = "japanese-lindera")))]
+        Algorithm::Japanese,
+        #[cfg(all(feature = "chinese-icu", not(feature = "chinese-lindera")))]
+        Algorithm::Chinese,
+    ];
+
+    for algorithm in algorithms {
+        for input in inputs {
+            for case_sensitive in [false, true] {
+                assert!(
+                    tokenize(input, algorithm, case_sensitive).unwrap().is_empty(),
+                    "{algorithm} {input:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn thai_punctuation_and_zwj_emoji_offsets() {
+    assert_tokens(
+        "ฯ ๆ ๏ ๚ ๛ 🦀สวัสดี",
+        Algorithm::Thai,
+        &[("ฯ", 0, 1), ("ๆ", 2, 1), ("สว\u{e31}สด\u{e35}", 11, 6)],
+    );
+    assert_tokens(
+        "👨\u{200d}👩\u{200d}👧ＡＢＣ สวัสดี ครับ!",
+        Algorithm::Thai,
+        &[("abc", 5, 3), ("สว\u{e31}สด\u{e35}", 9, 6), ("คร\u{e31}บ", 16, 4)],
+    );
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn burmese_punctuation_and_offsets() {
+    assert_tokens(
+        "မင်္ဂလာပါ။ ကျေးဇူးတင်ပါတယ်၊",
+        Algorithm::Burmese,
+        &[
+            ("မင\u{103a}\u{1039}ဂလာ", 0, 7),
+            ("ပါ", 7, 2),
+            ("ကျေးဇ\u{1030}းတင\u{103a}", 11, 10),
+            ("ပါ", 21, 2),
+            ("တယ\u{103a}", 23, 3),
+        ],
+    );
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn khmer_punctuation_and_offsets() {
+    assert_tokens(
+        "សួស្តី។ អរគុណ៖ ៗ",
+        Algorithm::Khmer,
+        &[
+            ("ស\u{17bd}ស\u{17d2}ត\u{17b8}", 0, 6),
+            ("អរគ\u{17bb}ណ", 8, 5),
+            ("ៗ", 15, 1),
+        ],
+    );
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn lao_punctuation_and_offsets() {
+    assert_tokens(
+        "ສະບາຍດີ! ຂອບໃຈ.",
+        Algorithm::Lao,
+        &[("ສະບາຍດ\u{eb5}", 0, 7), ("ຂອບໃຈ", 9, 5)],
+    );
+}
+
+#[cfg(all(feature = "japanese-icu", not(feature = "japanese-lindera")))]
+#[test]
+fn japanese_icu_punctuation_ligatures_and_zwj_offsets() {
+    assert_tokens(
+        "👨\u{200d}👩\u{200d}👧ＡＢＣ「東京」",
+        Algorithm::Japanese,
+        &[("abc", 5, 3), ("東京", 9, 2)],
+    );
+    assert_tokens(
+        "㍿東京、ニューヨーク・タイムズ 人々 日々 コーヒー",
+        Algorithm::Japanese,
+        &[
+            ("株式会社", 0, 1),
+            ("東京", 1, 2),
+            ("ニューヨーク", 4, 6),
+            ("タイムズ", 11, 4),
+            ("人々", 16, 2),
+            ("日々", 19, 2),
+            ("コーヒー", 22, 4),
+        ],
+    );
+}
+
+#[cfg(all(feature = "japanese-icu", not(feature = "japanese-lindera")))]
+#[test]
+fn japanese_icu_case_is_kept_with_offsets() {
+    let cased: Vec<_> = tokenize("RustとTypeScriptで開発", Algorithm::Japanese, true)
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.text, t.start, t.len))
+        .collect();
+    assert_eq!(
+        cased,
+        [
+            ("Rust".to_owned(), 0, 4),
+            ("と".to_owned(), 4, 1),
+            ("TypeScript".to_owned(), 5, 10),
+            ("で".to_owned(), 15, 1),
+            ("開発".to_owned(), 16, 2),
+        ]
+    );
+}
+
+#[cfg(all(feature = "chinese-icu", not(feature = "chinese-lindera")))]
+#[test]
+fn chinese_icu_mixed_digits_case_and_emoji_offsets() {
+    assert_tokens(
+        "🦀我在2026年学习Rust！",
+        Algorithm::Chinese,
+        &[
+            ("我在", 1, 2),
+            ("2026", 3, 4),
+            ("年", 7, 1),
+            ("学习", 8, 2),
+            ("rust", 10, 4),
+        ],
+    );
+    let cased: Vec<_> = tokenize("学习Rust", Algorithm::Chinese, true)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(cased, ["学习", "Rust"]);
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn icu_normalizes_typographic_apostrophes_to_ascii_for_matching() {
+    let haystack = tokenize("ครับ don\u{2019}t don\u{2018}t don\u{02bc}t", Algorithm::Thai, false).unwrap();
+    let needle = tokenize("don't", Algorithm::Thai, false).unwrap();
+    let matches = language_tokenizer::find_all_matches(
+        &haystack,
+        &needle,
+        Algorithm::Thai,
+        language_tokenizer::MatchMode::Exact,
+        false,
+    );
+    assert_eq!(matches.len(), 3);
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn thai_is_segmented_at_dictionary_words() {
+    assert_tokens(
+        "ฉันชอบมาก กรุงเทพมหานคร เชียงใหม่",
+        Algorithm::Thai,
+        &[
+            ("ฉัน", 0, 3),
+            ("ชอบ", 3, 3),
+            ("มาก", 6, 3),
+            ("กรุงเทพมหานคร", 10, 13),
+            ("เชียงใหม่", 24, 9),
+        ],
+    );
 }

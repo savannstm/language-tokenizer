@@ -1,0 +1,62 @@
+[package]
+name = "language-tokenizer-capi"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+description = "C API bindings for language-tokenizer."
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.capi.header]
+name = "language_tokenizer"
+subdirectory = ""
+generation = true
+
+[package.metadata.capi.library]
+name = "language_tokenizer"
+
+[package.metadata.capi.pkg_config]
+name = "language_tokenizer"
+
+[lib]
+name = "language_tokenizer"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian"]
+# Required by cargo-c, which passes `--features capi`.
+capi = []
+full = [
+    "southeast-asian",
+    "snowball",
+    "japanese-lindera",
+    "chinese-lindera",
+    "korean-lindera",
+]
+snowball = ["language-tokenizer-core/snowball"]
+system-snowball = ["language-tokenizer-core/system-snowball"]
+lindera = ["language-tokenizer-core/lindera"]
+lindera-bundle = ["language-tokenizer-core/lindera-bundle"]
+icu = ["language-tokenizer-core/icu"]
+japanese-lindera = ["language-tokenizer-core/japanese-lindera"]
+chinese-lindera = ["language-tokenizer-core/chinese-lindera"]
+korean-lindera = ["language-tokenizer-core/korean-lindera"]
+japanese-icu = ["language-tokenizer-core/japanese-icu"]
+chinese-icu = ["language-tokenizer-core/chinese-icu"]
+japanese-lindera-embed-ipadic = ["japanese-lindera", "language-tokenizer-core/japanese-lindera-embed-ipadic"]
+japanese-lindera-embed-ipadic-neologd = [
+    "japanese-lindera",
+    "language-tokenizer-core/japanese-lindera-embed-ipadic-neologd",
+]
+japanese-lindera-embed-unidic = ["japanese-lindera", "language-tokenizer-core/japanese-lindera-embed-unidic"]
+chinese-lindera-embed = ["chinese-lindera", "language-tokenizer-core/chinese-lindera-embed"]
+korean-lindera-embed = ["korean-lindera", "language-tokenizer-core/korean-lindera-embed"]
+southeast-asian = ["language-tokenizer-core/southeast-asian"]
+
+[dependencies]
+language-tokenizer-core = { package = "language-tokenizer", path = "..", default-features = false }
+
+[lints]
+workspace = true
