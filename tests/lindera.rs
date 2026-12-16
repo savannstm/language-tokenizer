@@ -30,7 +30,6 @@ fn run_isolated(case: &str, body: fn()) {
     );
 }
 
-#[allow(dead_code)]
 fn assert_tokens(text: &str, algorithm: Algorithm, case_sensitive: bool, expected: &[(&str, u32, u32)]) {
     let tokens = tokenize(text, algorithm, case_sensitive).unwrap();
     let actual: Vec<_> = tokens.iter().map(|t| (t.text.as_str(), t.start, t.len)).collect();
@@ -353,10 +352,6 @@ fn unidic_uses_orthographic_base_form() {
 #[cfg(feature = "japanese-lindera")]
 #[test]
 #[ignore = "needs LT_NEOLOGD_DICT_DIR"]
-#[allow(
-    clippy::assert_is_empty,
-    reason = "Keep the existing explicit API and format-oriented organization."
-)]
 fn runtime_neologd_tokenizes_neologisms_inflections_punctuation_and_emoji() {
     run_isolated(
         "runtime_neologd_tokenizes_neologisms_inflections_punctuation_and_emoji",
@@ -423,10 +418,6 @@ fn runtime_neologd_tokenizes_neologisms_inflections_punctuation_and_emoji() {
 #[cfg(feature = "japanese-lindera")]
 #[test]
 #[ignore = "needs LT_UNIDIC_DICT_DIR"]
-#[allow(
-    clippy::assert_is_empty,
-    reason = "Keep the existing explicit API and format-oriented organization."
-)]
 fn runtime_unidic_tokenizes_orthographic_base_forms_punctuation_and_emoji() {
     run_isolated(
         "runtime_unidic_tokenizes_orthographic_base_forms_punctuation_and_emoji",

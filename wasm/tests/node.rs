@@ -2,7 +2,8 @@
 
 use js_sys::{Array, Object, Reflect};
 use language_tokenizer_wasm::{
-    WasmAlgorithm, WasmMatchMode, WasmMatchModeKind, find_all_matches, find_match, tokenize,
+    WasmAlgorithm, WasmJapaneseDictionaryKind, WasmMatchMode, WasmMatchModeKind, algorithm_from_name, find_all_matches,
+    find_match, set_dictionary_bundle, set_japanese_embedded_dictionary, tokenize,
 };
 use wasm_bindgen::{JsError, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -126,10 +127,6 @@ fn match_modes_report_their_kind_and_threshold() {
 }
 
 #[wasm_bindgen_test]
-#[allow(
-    clippy::similar_names,
-    reason = "The test compares the British and American spellings colour and color."
-)]
 fn exact_and_fuzzy_results_are_objects_with_their_fields() {
     let haystack = Array::of2(&js_token("dog", 0.0, 3.0), &js_token("cat", 4.0, 3.0));
     let needle = Array::of1(&js_token("cat", 0.0, 3.0));
@@ -183,4 +180,80 @@ fn tokens_are_objects_with_text_start_and_length() {
     assert_eq!(field(&first, "text").as_string().as_deref(), Some("cat"));
     assert_eq!(field(&first, "start").as_f64(), Some(2.0));
     assert_eq!(field(&first, "len").as_f64(), Some(4.0));
+}
+
+#[wasm_bindgen_test]
+fn sparse_and_non_array_inputs_return_js_errors() {
+    let mode = WasmMatchMode::exact();
+    let valid = Array::of1(&js_token("cat", 0.0, 3.0));
+
+    let sparse = Array::new_with_length(100_000_000);
+    let Err(err) = find_match(&sparse, &valid, WasmAlgorithm::English, &mode, false) else {
+        panic!("sparse array accepted");
+    };
+    assert!(error_message(err).contains("haystack[0]"));
+
+    let non_array: Array = Object::new().into();
+    let Err(err) = find_match(&non_array, &valid, WasmAlgorithm::English, &mode, false) else {
+        panic!("non-array accepted");
+    };
+    assert!(error_message(err).contains("haystack must be an Array"));
+}
+
+#[wasm_bindgen_test]
+fn invalid_thresholds_names_and_disabled_dictionary_setters_error() {
+    assert!(WasmMatchMode::fuzzy(-0.1).is_err());
+    assert!(WasmMatchMode::fuzzy(f64::NAN).is_err());
+    assert!(WasmMatchMode::both(1.1).is_err());
+
+    let long_name = "x".repeat(200);
+    let Err(err) = algorithm_from_name(&long_name) else {
+        panic!("unknown algorithm accepted");
+    };
+    assert!(error_message(err).len() < 120);
+
+    #[cfg(not(feature = "japanese-lindera"))]
+    assert!(set_japanese_embedded_dictionary(WasmJapaneseDictionaryKind::Ipadic).is_err());
+
+    #[cfg(not(all(
+        feature = "lindera-bundle",
+        any(
+            feature = "japanese-lindera",
+            feature = "chinese-lindera",
+            feature = "korean-lindera"
+        )
+    )))]
+    assert!(set_dictionary_bundle(WasmAlgorithm::Japanese, None).is_err());
+}
+
+#[wasm_bindgen_test]
+fn find_all_matches_handles_both_permissive_and_misses() {
+    let haystack = Array::of2(&js_token("Colour", 0.0, 6.0), &js_token("Color", 7.0, 5.0));
+    let needle = Array::of1(&js_token("color", 0.0, 5.0));
+    let both = value(WasmMatchMode::both(0.75));
+
+    let matches = value(find_all_matches(
+        &haystack,
+        &needle,
+        WasmAlgorithm::English,
+        &both,
+        true,
+    ));
+    assert_eq!(matches.length(), 2);
+    assert_eq!(field(&matches.get(0), "kind").as_string().as_deref(), Some("fuzzy"));
+    assert_eq!(field(&matches.get(1), "kind").as_string().as_deref(), Some("exact"));
+
+    let empty = Array::new();
+    assert!(value(find_match(&haystack, &empty, WasmAlgorithm::English, &both, false)).is_undefined());
+    assert_eq!(
+        value(find_all_matches(
+            &haystack,
+            &empty,
+            WasmAlgorithm::English,
+            &both,
+            false
+        ))
+        .length(),
+        0
+    );
 }

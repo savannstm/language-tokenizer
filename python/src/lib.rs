@@ -1,3 +1,11 @@
+//! Tokenize text and locate matching spans in the original string.
+//!
+//! ```python
+//! from language_tokenizer import Algorithm, tokenize
+//! words = tokenize("running foxes", Algorithm.ENGLISH, False)
+//! print([word.text for word in words])
+//! ```
+
 use language_tokenizer_core as core;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
@@ -12,8 +20,12 @@ pyo3::create_exception!(_native, UnknownAlgorithm, PyValueError);
 type TokenData = (String, u32, u32);
 type MatchData = (u32, u32, Option<f64>);
 
-fn algorithm(value: i8) -> PyResult<core::Algorithm> {
-    core::Algorithm::try_from(value).map_err(|error| UnknownAlgorithm::new_err(error.to_string()))
+fn algorithm(py: Python<'_>, value: i8) -> PyResult<core::Algorithm> {
+    core::Algorithm::try_from(value).map_err(|error| {
+        let err = UnknownAlgorithm::new_err(error.to_string());
+        let _ = err.value(py).setattr("value", value);
+        err
+    })
 }
 
 fn error_into_python(py: Python<'_>, error: core::Error) -> PyErr {
@@ -36,10 +48,21 @@ fn error_into_python(py: Python<'_>, error: core::Error) -> PyErr {
     error_py
 }
 
-fn tokens(data: Vec<TokenData>) -> Vec<core::Token> {
-    data.into_iter()
-        .map(|(text, start, len)| core::Token { text, start, len })
-        .collect()
+fn extract_tokens(py: Python<'_>, seq: &Bound<'_, PyAny>) -> PyResult<Vec<core::Token>> {
+    let iter = seq.try_iter()?;
+    let mut out = Vec::with_capacity(seq.len().unwrap_or(0));
+    let k_text = pyo3::intern!(py, "text");
+    let k_start = pyo3::intern!(py, "start");
+    let k_len = pyo3::intern!(py, "len");
+    for item in iter {
+        let item = item?;
+        out.push(core::Token {
+            text: item.getattr(k_text)?.extract()?,
+            start: item.getattr(k_start)?.extract()?,
+            len: item.getattr(k_len)?.extract()?,
+        });
+    }
+    Ok(out)
 }
 
 const fn matched(result: core::MatchResult) -> MatchData {
@@ -67,7 +90,7 @@ fn algorithms() -> Vec<(i8, &'static str, bool, bool, bool)> {
 
 #[pyfunction]
 fn tokenize(py: Python<'_>, text: &str, value: i8, case_sensitive: bool) -> PyResult<Vec<TokenData>> {
-    let algorithm = algorithm(value)?;
+    let algorithm = algorithm(py, value)?;
     py.detach(|| core::tokenize(text, algorithm, case_sensitive))
         .map(|tokens| {
             tokens
@@ -82,15 +105,15 @@ fn tokenize(py: Python<'_>, text: &str, value: i8, case_sensitive: bool) -> PyRe
 #[allow(clippy::too_many_arguments)]
 fn find_matches(
     py: Python<'_>,
-    haystack: Vec<TokenData>,
-    needle: Vec<TokenData>,
+    haystack: &Bound<'_, PyAny>,
+    needle: &Bound<'_, PyAny>,
     value: i8,
     kind: u8,
     threshold: f64,
     permissive: bool,
     all: bool,
 ) -> PyResult<Vec<MatchData>> {
-    let algorithm = algorithm(value)?;
+    let algorithm = algorithm(py, value)?;
     if kind != 0 && (!threshold.is_finite() || !(0.0..=1.0).contains(&threshold)) {
         return Err(PyValueError::new_err("threshold must be a finite number in [0, 1]"));
     }
@@ -100,8 +123,8 @@ fn find_matches(
         2 => core::MatchMode::Both { threshold },
         _ => return Err(PyValueError::new_err("invalid match mode")),
     };
-    let haystack = tokens(haystack);
-    let needle = tokens(needle);
+    let haystack = extract_tokens(py, haystack)?;
+    let needle = extract_tokens(py, needle)?;
     Ok(py.detach(|| {
         if all {
             core::find_all_matches(&haystack, &needle, algorithm, mode, permissive)
@@ -119,9 +142,8 @@ fn find_matches(
 
 #[pyfunction]
 #[pyo3(signature = (value, path))]
-#[allow(unused_variables, clippy::needless_pass_by_value)]
 fn set_dictionary_path(py: Python<'_>, value: i8, path: Option<PathBuf>) -> PyResult<bool> {
-    let algorithm = algorithm(value)?;
+    let algorithm = algorithm(py, value)?;
     #[cfg(any(
         feature = "japanese-lindera",
         feature = "chinese-lindera",
@@ -138,9 +160,8 @@ fn set_dictionary_path(py: Python<'_>, value: i8, path: Option<PathBuf>) -> PyRe
 
 #[pyfunction]
 #[pyo3(signature = (value, bundle))]
-#[allow(unused_variables)]
 fn set_dictionary_bundle(py: Python<'_>, value: i8, bundle: Option<&Bound<'_, PyBytes>>) -> PyResult<bool> {
-    let algorithm = algorithm(value)?;
+    let algorithm = algorithm(py, value)?;
     #[cfg(all(
         feature = "lindera-bundle",
         any(
@@ -166,7 +187,6 @@ fn set_dictionary_bundle(py: Python<'_>, value: i8, bundle: Option<&Bound<'_, Py
 }
 
 #[pyfunction]
-#[allow(unused_variables)]
 fn set_japanese_embedded_dictionary(py: Python<'_>, kind: u8) -> PyResult<bool> {
     if kind > 2 {
         return Err(PyValueError::new_err("invalid Japanese dictionary kind"));

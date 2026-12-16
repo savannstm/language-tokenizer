@@ -126,6 +126,9 @@ pkg-config = { version = "0.3.34", optional = true }
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 serde_json = "1.0.157"
 
+[profile.release]
+panic = "abort"
+
 [profile.dist]
 inherits = "release"
 opt-level = 2

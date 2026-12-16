@@ -12,10 +12,6 @@ pub fn main() {
     afl::fuzz!(|data: &[u8]| run(data));
 }
 
-#[allow(
-    clippy::cast_possible_wrap,
-    reason = "Fixture values are bounded, or intentionally reduced to wire-format bytes."
-)]
 fn run(data: &[u8]) {
     let [selector, options, threshold, input @ ..] = data else {
         return;

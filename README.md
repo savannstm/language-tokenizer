@@ -6,15 +6,36 @@ The main purpose of this library is to tokenize text and use it in matching.
 
 Ports:
 
-- [C API](capi/README.md) - C bindings.
-- [WASM](wasm/README.md) - WebAssembly bindings.
-- [Python](python/README.md) - Python bindings.
+- [C API](capi/README.md) ([C17 example](capi/README.md#getting-started)).
+- [WASM](wasm/README.md) ([browser and Node.js examples](wasm/README.md#getting-started)).
+- [Python](python/README.md) ([Python 3.10 example](python/README.md#getting-started)).
 
 ## Installation
+
+Requires Rust 1.89 or newer.
 
 ```sh
 cargo add language-tokenizer --features snowball
 ```
+
+### Features
+
+No tokenizer is enabled by default.
+
+| Feature | Gives you |
+| --- | --- |
+| `snowball` | All [Snowball](https://snowballstem.org/algorithms/) languages. Builds the C stemmers, so it needs a C compiler. |
+| `system-snowball` | The same through an installed `libstemmer`. Excludes `snowball`. |
+| `japanese-icu`, `chinese-icu` | Japanese and Chinese segmentation with ICU's built-in data. |
+| `southeast-asian` | Burmese, Khmer, Lao and Thai segmentation with ICU. |
+| `japanese-lindera`, `chinese-lindera`, `korean-lindera` | Japanese (IPADIC, `UniDic`), Chinese (CC-CEDICT) and Korean (ko-dic) segmentation with a Lindera dictionary. |
+| `japanese-lindera-embed-ipadic`, `-ipadic-neologd`, `-unidic` | That Japanese dictionary inside the binary. |
+| `chinese-lindera-embed`, `korean-lindera-embed` | CC-CEDICT or ko-dic inside the binary. |
+| `lindera-bundle` | `set_dictionary_bundle`, which loads a zipped dictionary from memory. |
+| `full` | `snowball`, the three `*-lindera` features and `southeast-asian`, with nothing embedded. |
+| `serde` | Serialization for the public types. |
+
+`lindera` and `icu` are the base features of those above and add no tokenizer alone.
 
 ## Usage
 
@@ -23,8 +44,6 @@ cargo add language-tokenizer --features snowball
 Use the same algorithm for both inputs. With the `snowball` feature, English stemming lets a search for “cat” match “cats”.
 
 ```rust
-# #[cfg(feature = "snowball")]
-# {
 use language_tokenizer::{Algorithm, MatchMode, MatchResult, find_match, tokenize};
 
 let text = "The cats are sleeping";
@@ -40,32 +59,14 @@ if let Some(MatchResult::Exact { offset, len }) =
 } else {
     panic!("expected a match");
 }
-# }
 ```
 
-### Segment Japanese text with a local dictionary
+### Examples and tests
 
-Enable `japanese-lindera` and configure a compiled dictionary before the first call for that language.
+- [Examples guide](./examples/README.md)
+- [Test guide](./tests/README.md)
 
-```rust,no_run
-# #[cfg(feature = "japanese-lindera")]
-# {
-use language_tokenizer::{set_dictionary_path, tokenize, Algorithm};
-use std::path::PathBuf;
-
-set_dictionary_path(Algorithm::Japanese, Some(PathBuf::from("/path/to/ipadic-neologd")));
-
-let tokens = tokenize("日本語の文章です", Algorithm::Japanese, false).unwrap();
-for token in tokens { println!("{}", token.text); }
-# }
-```
-
-A dictionary is shared across threads once loaded. Without a path, bundle or embedded dictionary, the Lindera backend returns `Error::NoDictionary`.
-For a ZIP archive, enable `lindera-bundle` and pass its bytes to `set_dictionary_bundle`.
-
-For other operations, see the [Rust API reference](https://docs.rs/language-tokenizer/).
-
-## Tokenization
+### Tokenization
 
 For processing Indo-European languages as well as Arabic, Indonesian etc., it uses custom normalization algorithm combined with battle-tested Snowball stemmer.
 
@@ -97,32 +98,18 @@ These come from the upstream stemmers, dictionaries and segmenters, not from thi
 - **Lindera ko-dic** tokens are surface forms, not lemmas: `갔다` (`갔`, `다`), `갑니다` and `가다` (`가`, `다`) don't match each other.
 - **UAX #29** word segmentation splits hyphenated words (`e-mail` becomes `e` and `mail`) and keeps dotted abbreviations whole (`U.S.A.` and `USA` differ).
 
-## Features
+### Dictionaries
 
-No tokenizer is available by default, you should opt-in everything manually with features.
+ICU needs no dictionary. A Lindera backend returns `Error::NoDictionary` unless it has one, from the first of these:
 
-- `snowball` - Enables tokenization for [all languages supported by Snowball](https://snowballstem.org/algorithms/), compiling the upstream Snowball C stemmers from source at build time (requires a C compiler).
-- `system-snowball` - Links an existing system/user-built `libstemmer` (`-lstemmer`) via `pkg-config` or standard library paths instead of compiling Snowball from source. Mutually exclusive with `snowball` (`compile_error!`). Optional environment overrides: `SNOWBALL_LIB_DIR` (explicit native search path) and `SNOWBALL_STATIC=1` (prefer static linking). Algorithms omitted from the linked `libstemmer` (such as `Lovins` in standard distributions, or newer Snowball algorithms in older packages) return `Error::NoTokenizer(algorithm)`.
+- `set_dictionary_path`, a compiled dictionary directory, or `set_dictionary_bundle`, a zipped one (`lindera-bundle`).
+- A `*-lindera-embed*` feature. With several Japanese ones, `set_japanese_embedded_dictionary` picks.
 
-- `japanese-lindera` - Enables Lindera-backed Japanese tokenization, loaded from a path set via `set_dictionary_path` (see above).
-- `chinese-lindera` - Enables Lindera-backed Chinese tokenization (`cc-cedict` dictionary format), loaded from a path.
-- `korean-lindera` - Enables Lindera-backed Korean tokenization (`ko-dic` dictionary format), loaded from a path.
+Configure it before the first `tokenize` call for that language: a loaded dictionary is shared across threads and stays. A language with both `*-lindera` and `*-icu` enabled uses Lindera. Korean has no ICU backend. `ipadic-neologd` adds well over a gigabyte to the binary and is slow to compile, so prefer a runtime path, `ipadic` or ICU unless you need its slang coverage.
 
-- `japanese-icu` - Enables tokenization for Japanese using ICU's built-in segmentation data. No dictionary needed. If `japanese-lindera` is also enabled, it takes precedence.
-- `chinese-icu` - Enables tokenization for Chinese using ICU's built-in segmentation data. No dictionary needed. If `chinese-lindera` is also enabled, it takes precedence. Korean has no ICU equivalent - `korean-lindera` is the only option.
+### System Snowball
 
-- `japanese-lindera-embed-ipadic` / `japanese-lindera-embed-ipadic-neologd` / `japanese-lindera-embed-unidic` - Additive on top of `japanese-lindera`: bundles the named dictionary into the binary as a compile-time fallback for when no path is set at runtime. Any combination may be enabled at once - `set_japanese_embedded_dictionary` picks which one is used at runtime (see above). **`ipadic-neologd` alone adds well over a gigabyte to the binary and is slow to compile - reach for a runtime path, `ipadic`, or ICU instead unless you specifically need its slang/neologism coverage.**
-- `chinese-lindera-embed` - Additive on top of `chinese-lindera`: bundles `cc-cedict`.
-- `korean-lindera-embed` - Additive on top of `korean-lindera`: bundles `ko-dic`.
-
-- `lindera` / `icu` - Base features, enabled by the ones above. On their own they add no tokenizer.
-- `lindera-bundle` - Disabled by default (`zip` dependency). Adds `set_dictionary_bundle` (`lt_set_dictionary_bundle` in C API, `setDictionaryBundle` in WASM) to load a pre-built Lindera `.zip` dictionary archive from memory.
-
-- `southeast-asian` - Enables tokenization for Southeast Asian languages, such as Burmese, Khmer, Lao, and Thai using ICU dictionaries.
-
-- `full` - Shorthand for `snowball`, `japanese-lindera`, `chinese-lindera`, `korean-lindera`, `southeast-asian` - the smallest-binary CJK setup (path-loaded, nothing embedded). Add the `*-embed-*` features separately if you want a bundled fallback dictionary.
-
-- `serde` - Some serialization/deserialization for types.
+`system-snowball` links `libstemmer` through `pkg-config` or the standard library paths. `SNOWBALL_LIB_DIR` adds a search path and `SNOWBALL_STATIC=1` prefers static linking. An algorithm the linked library lacks, such as `Lovins`, returns `Error::NoTokenizer`.
 
 ## Support
 

@@ -1,8 +1,9 @@
-//! # Example
+//! Tokenize UTF-8 text and match token sequences.
 //!
-//! ```
-//! use language_tokenizer::{lt_last_error_code, LtErrorCode};
-//! assert!(matches!(lt_last_error_code(), LtErrorCode::Ok));
+//! ```c
+//! LtTokenList* words = NULL;
+//! if (lt_tokenize("running", LT_NUL_TERMINATED, LT_ALGORITHM_ENGLISH, false, &words))
+//!     lt_tokens_free(words);
 //! ```
 
 extern crate language_tokenizer_core as language_tokenizer;
@@ -22,7 +23,7 @@ pub const LT_NUL_TERMINATED: usize = usize::MAX;
 /// Sentinel offset returned in [`LtMatchResult::offset`] when `lt_find_match` finds no match.
 pub const LT_NO_MATCH: u32 = u32::MAX;
 
-/// Total number of discriminants defined in [`LtAlgorithm`] (`None = -1` through `Khmer = 45`).
+/// Total number of discriminants defined for [`LtAlgorithm`] (`LT_ALGORITHM_NONE = -1` through `LT_ALGORITHM_KHMER = 45`).
 pub const LT_ALGORITHM_COUNT: usize = 47;
 
 /// Language / tokenization algorithm identifier for the C ABI (`LT_ALGORITHM_NONE = -1` through `LT_ALGORITHM_KHMER = 45`).
@@ -232,10 +233,29 @@ fn mode_from_ffi(mode: LtMatchMode) -> Result<MatchMode, ()> {
     }
 }
 
+struct TokenTextLabel<'a>(&'a str, usize);
+
+impl std::fmt::Display for TokenTextLabel<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}[{}].text", self.0, self.1)
+    }
+}
+
+fn preview_for_error(input: &str) -> String {
+    const MAX_CHARS: usize = 64;
+    let mut chars = input.chars();
+    let prefix: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix:?}...")
+    } else {
+        format!("{input:?}")
+    }
+}
+
 /// # Safety
 /// `ptr` must point to readable NUL-terminated bytes when `len == LT_NUL_TERMINATED`, or to `len` readable bytes
 /// when `len > 0`.
-unsafe fn str_from_ffi<'a>(ptr: *const c_char, len: usize, label: &str) -> Result<&'a str, ()> {
+unsafe fn str_from_ffi<'a>(ptr: *const c_char, len: usize, label: impl std::fmt::Display) -> Result<&'a str, ()> {
     if len == 0 {
         return Ok("");
     }
@@ -250,6 +270,13 @@ unsafe fn str_from_ffi<'a>(ptr: *const c_char, len: usize, label: &str) -> Resul
     let bytes = if len == LT_NUL_TERMINATED {
         unsafe { CStr::from_ptr(ptr) }.to_bytes()
     } else {
+        if len > isize::MAX as usize {
+            set_error(
+                LtErrorCode::InvalidArgument,
+                &format!("{label} length exceeds maximum slice size"),
+            );
+            return Err(());
+        }
         unsafe { slice::from_raw_parts(ptr.cast::<u8>(), len) }
     };
     std::str::from_utf8(bytes).map_err(|err| {
@@ -270,12 +297,19 @@ unsafe fn tokens_from_ffi(tokens: *const LtToken, len: usize, label: &str) -> Re
         );
         return Err(());
     }
-    // SAFETY: Caller guarantees `tokens` is valid for `len` elements.
+    if len > (isize::MAX as usize) / size_of::<LtToken>() {
+        set_error(
+            LtErrorCode::InvalidArgument,
+            &format!("{label} length exceeds maximum slice size"),
+        );
+        return Err(());
+    }
+    // SAFETY: Caller guarantees `tokens` is valid for `len` elements and `len * size_of::<LtToken>() <= isize::MAX`.
     let raw_slice = unsafe { slice::from_raw_parts(tokens, len) };
     let mut out = Vec::with_capacity(len);
     for (index, item) in raw_slice.iter().enumerate() {
         // SAFETY: Caller guarantees each token's text pointer and length are valid.
-        let text = unsafe { str_from_ffi(item.text, item.text_len, &format!("{label}[{index}].text")) }?;
+        let text = unsafe { str_from_ffi(item.text, item.text_len, TokenTextLabel(label, index)) }?;
         out.push(Token {
             text: text.to_owned(),
             start: item.start,
@@ -379,7 +413,7 @@ pub unsafe extern "C" fn lt_algorithm_from_name(
     let Some(alg) = Algorithm::from_name(input) else {
         set_error(
             LtErrorCode::InvalidArgument,
-            &format!("unknown algorithm name: {input:?}"),
+            &format!("unknown algorithm name: {}", preview_for_error(input)),
         );
         return false;
     };
@@ -496,7 +530,14 @@ pub unsafe extern "C" fn lt_set_dictionary_bundle(
         }
         None
     } else {
-        // SAFETY: Caller guarantees `bundle` is readable for `bundle_len` bytes.
+        if bundle_len > isize::MAX as usize {
+            set_error(
+                LtErrorCode::InvalidArgument,
+                "bundle length exceeds maximum slice size",
+            );
+            return false;
+        }
+        // SAFETY: Caller guarantees `bundle` is readable for `bundle_len` bytes and `bundle_len <= isize::MAX`.
         Some(unsafe { slice::from_raw_parts(bundle, bundle_len) })
     };
 
@@ -601,8 +642,7 @@ pub unsafe extern "C" fn lt_set_japanese_embedded_dictionary(
 
 /// Tokenizes `text` using `algorithm`.
 ///
-/// On success, writes a heap-allocated [`LtTokenList`] into `*out_tokens` (free with `lt_tokens_free`) and returns
-/// `true`. On failure, returns `false` and records the error in thread-local state.
+/// Writes a new [`LtTokenList`] to `*out_tokens`. Failures update the thread-local error.
 ///
 /// # Safety
 /// `text` must be readable for `text_len` bytes (or NUL-terminated if `text_len == LT_NUL_TERMINATED`), and
@@ -640,26 +680,25 @@ pub unsafe extern "C" fn lt_tokenize(
 
     let total_bytes: usize = tokens.iter().map(|token| token.text.len() + 1).sum();
     let mut arena = Vec::with_capacity(total_bytes);
-    let mut offsets = Vec::with_capacity(tokens.len());
     for token in &tokens {
-        let byte_offset = arena.len();
         arena.extend_from_slice(token.text.as_bytes());
         arena.push(0);
-        offsets.push((byte_offset, token.text.len(), token.start, token.len));
     }
 
     let base_ptr = arena.as_ptr();
-    let mut items = Vec::with_capacity(offsets.len());
-    for (byte_offset, byte_len, start, len) in offsets {
+    let mut items = Vec::with_capacity(tokens.len());
+    let mut byte_offset = 0;
+    for token in &tokens {
         // SAFETY: `byte_offset < arena.len()`, so `base_ptr.add(byte_offset)` stays inside `_arena`, and `_arena`
         // is stored as a `Vec<u8>` without further reallocation before `LtTokenList` drops.
         let text_ptr = unsafe { base_ptr.add(byte_offset) }.cast::<c_char>();
         items.push(LtToken {
             text: text_ptr,
-            text_len: byte_len,
-            start,
-            len,
+            text_len: token.text.len(),
+            start: token.start,
+            len: token.len,
         });
+        byte_offset += token.text.len() + 1;
     }
 
     clear_error();
@@ -710,8 +749,7 @@ pub unsafe extern "C" fn lt_tokens_free(tokens: *mut LtTokenList) {
 
 /// Finds the first match of `needle` within `haystack`.
 ///
-/// Returns `true` on success, writing the match into `*out_match` (with `offset == LT_NO_MATCH` if no match was found).
-/// Returns `false` on invalid arguments or invalid UTF-8 and records the error.
+/// Writes the match to `*out_match`. A miss has `offset == LT_NO_MATCH`. Invalid arguments or UTF-8 record an error.
 ///
 /// # Safety
 /// `haystack`, `needle`, and their token `text` pointers must be valid for their declared lengths, and `out_match`
@@ -765,8 +803,7 @@ pub unsafe extern "C" fn lt_find_match(
 
 /// Finds all matches of `needle` within `haystack`, in haystack order.
 ///
-/// On success, writes a heap-allocated [`LtMatchList`] into `*out_matches` (free with `lt_matches_free`) and
-/// returns `true`.
+/// Writes a new [`LtMatchList`] to `*out_matches`.
 ///
 /// # Safety
 /// `haystack`, `needle`, and their token `text` pointers must be valid for their declared lengths, and `out_matches`
@@ -1593,5 +1630,183 @@ mod tests {
         assert_eq!(unsafe { lt_matches_len(matches) }, 0);
         assert!(unsafe { lt_matches_data(matches) }.is_null());
         unsafe { lt_matches_free(matches) };
+    }
+
+    #[test]
+    fn rejects_oversized_lengths_null_nul_terminated_and_truncates_long_name_errors() {
+        let mut list = ptr::null_mut();
+        assert!(!unsafe {
+            lt_tokenize(
+                c"hello".as_ptr(),
+                usize::MAX - 1,
+                LT_ALGORITHM_ENGLISH,
+                false,
+                &raw mut list,
+            )
+        });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        assert!(!unsafe { lt_tokenize(ptr::null(), LT_NUL_TERMINATED, LT_ALGORITHM_ENGLISH, false, &raw mut list) });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        let mut alg = LT_ALGORITHM_NONE;
+        assert!(!unsafe { lt_algorithm_from_name(ptr::null(), LT_NUL_TERMINATED, &raw mut alg) });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+        assert!(!unsafe { lt_algorithm_from_name(ptr::null(), 0, &raw mut alg) });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        let long_name = "x".repeat(200);
+        assert!(!unsafe { lt_algorithm_from_name(long_name.as_ptr().cast(), long_name.len(), &raw mut alg) });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+        let msg = unsafe { CStr::from_ptr(lt_last_error_message()) }.to_str().unwrap();
+        assert!(msg.len() < 120, "error message should be truncated: {msg}");
+
+        let tok = LtToken {
+            text: c"a".as_ptr(),
+            text_len: 1,
+            start: 0,
+            len: 1,
+        };
+        let exact = LtMatchMode {
+            kind: LT_MATCH_MODE_KIND_EXACT,
+            threshold: 0.0,
+        };
+        let mut out = LtMatchResult {
+            kind: LtMatchKind::Exact,
+            offset: 0,
+            len: 0,
+            score: 0.0,
+        };
+        assert!(!unsafe {
+            lt_find_match(
+                &raw const tok,
+                LT_NUL_TERMINATED,
+                &raw const tok,
+                1,
+                LT_ALGORITHM_ENGLISH,
+                exact,
+                false,
+                &raw mut out,
+            )
+        });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        let mut applied = false;
+        let byte = 0u8;
+        assert!(!unsafe {
+            lt_set_dictionary_bundle(LT_ALGORITHM_JAPANESE, &raw const byte, LT_NUL_TERMINATED, &raw mut applied)
+        });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        // Subsequent succeeding call clears the previous error state.
+        assert!(unsafe { lt_algorithm_from_name(c"english".as_ptr(), LT_NUL_TERMINATED, &raw mut alg) });
+        assert_eq!(alg, LT_ALGORITHM_ENGLISH);
+        assert_eq!(lt_last_error_code(), LtErrorCode::Ok);
+    }
+
+    #[cfg(not(any(
+        feature = "japanese-lindera",
+        feature = "chinese-lindera",
+        feature = "korean-lindera"
+    )))]
+    #[test]
+    fn dictionary_setters_report_no_tokenizer_when_lindera_is_disabled() {
+        let mut applied = true;
+        assert!(!unsafe { lt_set_dictionary_path(LT_ALGORITHM_JAPANESE, c"/tmp".as_ptr(), &raw mut applied) });
+        assert!(!applied);
+        assert_eq!(lt_last_error_code(), LtErrorCode::NoTokenizer);
+
+        applied = true;
+        assert!(!unsafe { lt_set_japanese_embedded_dictionary(LT_JAPANESE_DICTIONARY_KIND_IPADIC, &raw mut applied) });
+        assert!(!applied);
+        assert_eq!(lt_last_error_code(), LtErrorCode::NoTokenizer);
+    }
+
+    #[test]
+    fn find_all_matches_handles_fuzzy_both_permissive_and_errors() {
+        let hay = [
+            LtToken {
+                text: c"Colour".as_ptr(),
+                text_len: LT_NUL_TERMINATED,
+                start: 0,
+                len: 6,
+            },
+            LtToken {
+                text: c"Color".as_ptr(),
+                text_len: LT_NUL_TERMINATED,
+                start: 7,
+                len: 5,
+            },
+        ];
+        let ndl = [LtToken {
+            text: c"color".as_ptr(),
+            text_len: LT_NUL_TERMINATED,
+            start: 0,
+            len: 5,
+        }];
+        let mut matches = ptr::null_mut();
+
+        let both = LtMatchMode {
+            kind: LT_MATCH_MODE_KIND_BOTH,
+            threshold: 0.75,
+        };
+        assert!(unsafe {
+            lt_find_all_matches(
+                hay.as_ptr(),
+                hay.len(),
+                ndl.as_ptr(),
+                ndl.len(),
+                LT_ALGORITHM_ENGLISH,
+                both,
+                true,
+                &raw mut matches,
+            )
+        });
+        assert_eq!(unsafe { lt_matches_len(matches) }, 2);
+        let slice = unsafe { slice::from_raw_parts(lt_matches_data(matches), lt_matches_len(matches)) };
+        assert_eq!(slice[0].kind, LtMatchKind::Fuzzy);
+        assert_eq!(slice[0].offset, 0);
+        assert_eq!(slice[1].kind, LtMatchKind::Exact);
+        assert_eq!(slice[1].offset, 7);
+        unsafe { lt_matches_free(matches) };
+
+        let bad_threshold = LtMatchMode {
+            kind: LT_MATCH_MODE_KIND_FUZZY,
+            threshold: 1.5,
+        };
+        assert!(!unsafe {
+            lt_find_all_matches(
+                hay.as_ptr(),
+                hay.len(),
+                ndl.as_ptr(),
+                ndl.len(),
+                LT_ALGORITHM_ENGLISH,
+                bad_threshold,
+                false,
+                &raw mut matches,
+            )
+        });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+        let bad_utf8 = [0xFFu8, 0xFEu8];
+        let bad_tok = LtToken {
+            text: bad_utf8.as_ptr().cast(),
+            text_len: bad_utf8.len(),
+            start: 0,
+            len: 2,
+        };
+        assert!(!unsafe {
+            lt_find_all_matches(
+                hay.as_ptr(),
+                hay.len(),
+                &raw const bad_tok,
+                1,
+                LT_ALGORITHM_ENGLISH,
+                both,
+                false,
+                &raw mut matches,
+            )
+        });
+        assert_eq!(lt_last_error_code(), LtErrorCode::InvalidUtf8);
     }
 }

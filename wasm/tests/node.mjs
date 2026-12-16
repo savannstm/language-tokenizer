@@ -6,6 +6,7 @@ import wasm from "../pkg-node/language_tokenizer_wasm.js";
 
 const {
     Algorithm,
+    JapaneseDictionaryKind,
     MatchMode,
     tokenize,
     findMatch,
@@ -13,12 +14,28 @@ const {
     algorithmName,
     algorithmFromName,
     isSnowballAlgorithm,
+    isCjkAlgorithm,
+    isSoutheastAsianAlgorithm,
+    setDictionaryBundle,
+    setJapaneseEmbeddedDictionary,
 } = wasm;
 
 const english = algorithmFromName("english");
 assert.equal(english, Algorithm.English);
 assert.equal(algorithmName(english), "English");
 assert.equal(isSnowballAlgorithm(english), true);
+assert.equal(isCjkAlgorithm(Algorithm.Japanese), true);
+assert.equal(isSoutheastAsianAlgorithm(Algorithm.Thai), true);
+assert.throws(() => algorithmFromName("unknown-lang"), /unknown algorithm name/);
+assert.throws(() => MatchMode.fuzzy(1.5), /threshold/);
+assert.throws(() => MatchMode.both(Number.NaN), /threshold/);
+assert.throws(() => findMatch({}, [], Algorithm.English, MatchMode.exact(), false), /must be an Array/);
+assert.throws(
+    () => findMatch(new Array(100_000_000), [{ text: "a", start: 0, len: 1 }], Algorithm.English, MatchMode.exact(), false),
+    /haystack\[0\]/,
+);
+assert.throws(() => setJapaneseEmbeddedDictionary(JapaneseDictionaryKind.Ipadic), /japanese-lindera/);
+assert.throws(() => setDictionaryBundle(Algorithm.Japanese, undefined), /lindera-bundle/);
 
 const haystackText = "Running runners ran swiftly across beautiful gardens.";
 const needleText = "ran swift";

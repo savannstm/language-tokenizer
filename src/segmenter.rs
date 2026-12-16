@@ -1,3 +1,17 @@
+//! Split Chinese, Japanese, Korean and Southeast Asian text into words, with Lindera or ICU.
+//! [`set_dictionary_path`](crate::set_dictionary_path), `set_dictionary_bundle` and
+//! `set_japanese_embedded_dictionary` choose the Lindera dictionary. Call them before the first
+//! [`tokenize`](crate::tokenize) of that language.
+//!
+//! ```
+//! # #[cfg(feature = "southeast-asian")]
+//! # {
+//! use language_tokenizer::{Algorithm, tokenize};
+//!
+//! assert!(tokenize("ภาษาไทย", Algorithm::Thai, false).unwrap().len() > 1);
+//! # }
+//! ```
+
 #[cfg(icu_backend)]
 use icu_segmenter::{WordSegmenter, WordSegmenterBorrowed, options::WordBreakInvariantOptions};
 #[cfg(all(lindera_backend, feature = "lindera-bundle"))]
@@ -85,7 +99,6 @@ macro_rules! lindera_language {
             }
 
             /// Returns this language's tokenizer, building it on first use.
-            #[allow(clippy::significant_drop_tightening)]
             pub fn tokenizer() -> Result<&'static Tokenizer, Error> {
                 if let Some(tokenizer) = TOKENIZER.get() {
                     return Ok(tokenizer);
@@ -127,7 +140,6 @@ static JAPANESE_EMBEDDED_KIND: Mutex<Option<JapaneseDictionaryKind>> = Mutex::ne
 /// The last call wins, until the Japanese dictionary is loaded. Returns `true` if `kind` was
 /// applied.
 #[cfg(feature = "japanese-lindera")]
-#[allow(clippy::must_use_candidate)]
 pub fn set_japanese_embedded_dictionary(kind: JapaneseDictionaryKind) -> bool {
     japanese::configure(|_| {
         *JAPANESE_EMBEDDED_KIND.lock().unwrap_or_else(PoisonError::into_inner) = Some(kind);
@@ -171,7 +183,6 @@ lindera_language!(korean, Algorithm::Korean, "embedded://ko-dic");
 /// The last call wins, until that language's dictionary is loaded (by its first successful
 /// [`crate::tokenize`] call), so a wrong path can be corrected. Returns `true` if `path` was applied.
 #[cfg(lindera_backend)]
-#[allow(clippy::must_use_candidate)]
 pub fn set_dictionary_path(algorithm: Algorithm, path: Option<PathBuf>) -> bool {
     let source = path.map(DictionarySource::Path);
     match algorithm {
@@ -483,7 +494,7 @@ impl<'a> Normalized<'a> {
                         .chars()
                         .any(|c| c.is_uppercase() || (!c.is_lowercase() && c.to_lowercase().ne([c])))
                 {
-                    text = text.to_lowercase();
+                    text = crate::matcher::lowercase(&text, Algorithm::None);
                 }
 
                 Token {
@@ -578,10 +589,6 @@ fn lindera_tokens(
 /// Dispatches to whichever CJK tokenizer backend is compiled in for `algorithm`. Each match
 /// arm is individually feature-gated, so a language with no backend enabled simply falls
 /// through to the catch-all [`Error::NoTokenizer`].
-#[cfg_attr(
-    not(any(lindera_backend, feature = "japanese-icu", feature = "chinese-icu")),
-    allow(unused_variables, clippy::missing_const_for_fn)
-)]
 pub fn tokenize_cjk(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Result<Vec<Token>, Error> {
     match algorithm {
         #[cfg(feature = "chinese-lindera")]

@@ -1,5 +1,6 @@
+#include <language_tokenizer/language_tokenizer.h>
+
 #include <assert.h>
-#include <language_tokenizer.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -80,6 +80,7 @@ fn width_forms_fold_and_latin_case_follows_the_flag() {
         &[("10", 0, 2), ("abc", 3, 3), ("が", 7, 2)],
     );
     assert_tokens("ǅ", Algorithm::Thai, &[("ǆ", 0, 1)]);
+    assert_tokens("İSTANBUL", Algorithm::Thai, &[("istanbul", 0, 8)]);
     assert_eq!(tokenize("ＡＢＣ", Algorithm::Thai, true).unwrap(), ["ABC"]);
 }
 

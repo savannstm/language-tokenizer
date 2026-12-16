@@ -1,3 +1,18 @@
+//! Normalize, split and stem text with the Snowball algorithms.
+//!
+//! This module is internal. Its effect shows in what [`tokenize`](crate::tokenize) returns for a
+//! Snowball language.
+//!
+//! ```
+//! # #[cfg(any(feature = "snowball", feature = "system-snowball"))]
+//! # {
+//! use language_tokenizer::{Algorithm, tokenize};
+//!
+//! let tokens = tokenize("running foxes", Algorithm::English, false).unwrap();
+//! assert_eq!(tokens, vec!["run", "fox"]);
+//! # }
+//! ```
+
 #[cfg(not(system_snowball))]
 use std::alloc::{Layout, handle_alloc_error};
 use std::borrow::Cow;
@@ -42,7 +57,6 @@ mod backend {
         ) -> bool;
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn new(_slot: usize, index: c_int) -> Option<NonNull<Handle>> {
         // SAFETY: `index` is in `0..SNOWBALL_COUNT`, matching `MODULES` in `snowball_shim.c`.
         let ptr = unsafe { lt_snowball_new(index) };
@@ -466,10 +480,6 @@ fn is_irish_prefix(word: &str, following: &str) -> bool {
 
 /// Longer words are kept unstemmed.
 // shortcut: some stemmers take quadratic time in the word length, no real word comes close to this.
-#[allow(
-    clippy::redundant_pub_crate,
-    reason = "Keep the existing explicit API and format-oriented organization."
-)]
 pub(crate) const MAX_STEMMED_BYTES: usize = 1000;
 
 #[allow(clippy::too_many_lines)]
@@ -712,7 +722,6 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
 
 /// Freestanding libc allocation and memory shims for compiling Snowball C runtime on `wasm32-unknown-unknown`.
 #[cfg(all(not(system_snowball), target_arch = "wasm32", target_os = "unknown"))]
-#[allow(clippy::cast_ptr_alignment)]
 mod wasm_libc_shim {
     use std::alloc::{Layout, alloc, dealloc, realloc};
     use std::ffi::c_int;
@@ -833,7 +842,6 @@ mod wasm_libc_shim {
     /// # Safety
     /// `dst` must be valid for writes of `count` bytes when `count > 0`.
     #[unsafe(no_mangle)]
-    #[allow(clippy::cast_sign_loss)]
     pub const unsafe extern "C" fn lt_wasm_memset(dst: *mut u8, value: c_int, count: usize) -> *mut u8 {
         if count > 0 {
             // SAFETY: Caller guarantees `dst` is valid for `count` bytes.

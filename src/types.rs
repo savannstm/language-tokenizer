@@ -1,3 +1,15 @@
+//! The values that go in and out: [`Algorithm`](crate::Algorithm) names a language,
+//! [`Token`](crate::Token) is one word with its place in the text,
+//! [`MatchMode`](crate::MatchMode) and [`MatchResult`](crate::MatchResult) drive a search, and
+//! [`Error`](crate::Error) says why tokenizing failed.
+//!
+//! ```
+//! use language_tokenizer::Algorithm;
+//!
+//! assert_eq!(Algorithm::from_name("english"), Some(Algorithm::English));
+//! assert!(Algorithm::Japanese.is_cjk());
+//! ```
+
 use std::ffi::CStr;
 use std::fmt;
 
@@ -154,7 +166,6 @@ impl Algorithm {
     /// Canonical ASCII NUL-terminated name of `self`.
     #[must_use]
     pub const fn c_name(self) -> &'static CStr {
-        #[allow(clippy::cast_sign_loss)]
         let index = (self as i8 + 1) as usize;
         Self::NAMES[index]
     }
@@ -173,7 +184,7 @@ impl Algorithm {
             if !entry.to_bytes().eq_ignore_ascii_case(bytes) {
                 return None;
             }
-            #[allow(clippy::cast_possible_wrap)]
+
             let raw = (index as isize - 1) as i8;
             Self::try_from(raw).ok()
         })
@@ -206,7 +217,7 @@ impl std::error::Error for UnknownAlgorithm {}
 
 impl Algorithm {
     /// Highest discriminant `TryFrom<i8>` accepts. Derived from `NAMES`, whose length is fixed per variant: adding a named variant fails to compile until the length is bumped, which moves this bound.
-    #[allow(clippy::cast_possible_truncation)]
+
     pub const LAST_DISCRIMINANT: i8 = Self::NAMES.len() as i8 - 2;
 }
 

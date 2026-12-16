@@ -11,7 +11,7 @@ publish = false
 
 [package.metadata.capi.header]
 name = "language_tokenizer"
-subdirectory = ""
+subdirectory = "language_tokenizer"
 generation = true
 
 [package.metadata.capi.library]
@@ -19,6 +19,7 @@ name = "language_tokenizer"
 
 [package.metadata.capi.pkg_config]
 name = "language_tokenizer"
+strip_include_path_components = 1
 
 [lib]
 name = "language_tokenizer"

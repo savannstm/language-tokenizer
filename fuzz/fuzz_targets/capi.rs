@@ -16,10 +16,6 @@ fn main() {
     afl::fuzz!(|data: &[u8]| run(data));
 }
 
-#[allow(
-    clippy::cast_possible_wrap,
-    reason = "Fixture values are bounded, or intentionally reduced to wire-format bytes."
-)]
 fn run(data: &[u8]) {
     let [selector, options, threshold, input @ ..] = data else {
         return;
@@ -33,7 +29,7 @@ fn run(data: &[u8]) {
     let haystack_bytes = parts.next().unwrap_or_default();
     let needle_bytes = parts.next().unwrap_or(haystack_bytes);
 
-    names(algorithm, haystack_bytes);
+    names(algorithm, haystack_bytes, nul_terminated);
 
     let haystack = tokens(haystack_bytes, algorithm, case_sensitive, nul_terminated);
     let needle = tokens(needle_bytes, algorithm, case_sensitive, nul_terminated);
@@ -143,8 +139,10 @@ fn matching(haystack: &[LtToken], needle: &[LtToken], algorithm: i8, mode: LtMat
         assert_eq!(found, listed);
         assert_eq!(listed, !all.is_null());
         if !listed {
+            assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
             return;
         }
+        assert_eq!(lt_last_error_code(), LtErrorCode::Ok);
         let len = lt_matches_len(all);
         let data = lt_matches_data(all);
         assert_eq!(data.is_null(), len == 0);
@@ -153,26 +151,34 @@ fn matching(haystack: &[LtToken], needle: &[LtToken], algorithm: i8, mode: LtMat
         } else {
             core::slice::from_raw_parts(data, len)
         };
-        // Mode 2 (both) prefers a later exact match over an earlier fuzzy one.
-        if mode.kind != 2 {
-            match matches.first() {
-                Some(head) => assert_eq!((head.offset, head.len), (first.offset, first.len)),
-                None => assert_eq!(first.offset, LT_NO_MATCH),
-            }
+        if matches.is_empty() {
+            assert_eq!(first.offset, LT_NO_MATCH);
+        } else if mode.kind != 2 {
+            // Mode 2 (both) prefers a later exact match over an earlier fuzzy one.
+            let head = &matches[0];
+            assert_eq!(
+                (head.kind, head.offset, head.len, head.score.to_bits()),
+                (first.kind, first.offset, first.len, first.score.to_bits())
+            );
         }
         lt_matches_free(all);
     }
 }
 
-fn names(algorithm: i8, input: &[u8]) {
+fn names(algorithm: i8, input: &[u8], nul_terminated: bool) {
     let _ = (
         lt_algorithm_is_snowball(algorithm),
         lt_algorithm_is_cjk(algorithm),
         lt_algorithm_is_southeast_asian(algorithm),
     );
     let mut parsed = 0;
-    // SAFETY: `input` is live for the call, and the output pointer is writable.
-    unsafe { lt_algorithm_from_name(input.as_ptr().cast(), input.len(), &raw mut parsed) };
+    let terminated = nul_terminated.then(|| CString::new(input).expect("no NUL"));
+    let (ptr, len): (*const c_char, usize) = terminated.as_ref().map_or_else(
+        || (input.as_ptr().cast(), input.len()),
+        |string| (string.as_ptr(), LT_NUL_TERMINATED),
+    );
+    // SAFETY: `ptr` is live for the call, and the output pointer is writable.
+    unsafe { lt_algorithm_from_name(ptr, len, &raw mut parsed) };
 
     let (mut name, mut len) = (ptr::null(), 0);
     // SAFETY: both output pointers are writable.

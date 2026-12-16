@@ -1,16 +1,9 @@
-//! # Example
+//! Tokenize a string and match words against the original text.
 //!
-//! ```standalone_crate
-//! use language_tokenizer_wasm::{WasmMatchMode, WasmMatchModeKind};
-//! # #[cfg(target_arch = "wasm32")]
-//! # #[wasm_bindgen_test::wasm_bindgen_test]
-//! fn example() {
-//!     assert!(matches!(WasmMatchMode::exact().kind(), WasmMatchModeKind::Exact));
-//! }
-//! # fn main() {}
+//! ```js
+//! const words = api.tokenize("running foxes", api.Algorithm.English, false);
+//! console.log(words.map(word => word.text));
 //! ```
-
-#![allow(clippy::float_cmp)]
 
 use js_sys::{Array, Object, Reflect};
 use language_tokenizer::{Algorithm, MatchMode, MatchResult, Token};
@@ -111,20 +104,16 @@ pub enum WasmMatchModeKind {
 #[derive(Clone, Copy, Debug)]
 pub struct WasmMatchMode {
     inner: MatchMode,
-    kind: WasmMatchModeKind,
-    threshold: f64,
 }
 
 #[wasm_bindgen(js_class = MatchMode)]
 impl WasmMatchMode {
     /// Creates an exact match mode.
     #[must_use]
-    #[allow(clippy::missing_const_for_fn)]
+
     pub fn exact() -> Self {
         Self {
             inner: MatchMode::Exact,
-            kind: WasmMatchModeKind::Exact,
-            threshold: 1.0,
         }
     }
 
@@ -136,8 +125,6 @@ impl WasmMatchMode {
         validate_threshold(threshold)?;
         Ok(Self {
             inner: MatchMode::Fuzzy { threshold },
-            kind: WasmMatchModeKind::Fuzzy,
-            threshold,
         })
     }
 
@@ -149,23 +136,28 @@ impl WasmMatchMode {
         validate_threshold(threshold)?;
         Ok(Self {
             inner: MatchMode::Both { threshold },
-            kind: WasmMatchModeKind::Both,
-            threshold,
         })
     }
 
     #[wasm_bindgen(getter)]
     #[must_use]
-    #[allow(clippy::missing_const_for_fn)]
+
     pub fn kind(&self) -> WasmMatchModeKind {
-        self.kind
+        match self.inner {
+            MatchMode::Exact => WasmMatchModeKind::Exact,
+            MatchMode::Fuzzy { .. } => WasmMatchModeKind::Fuzzy,
+            MatchMode::Both { .. } => WasmMatchModeKind::Both,
+        }
     }
 
     #[wasm_bindgen(getter)]
     #[must_use]
-    #[allow(clippy::missing_const_for_fn)]
+
     pub fn threshold(&self) -> f64 {
-        self.threshold
+        match self.inner {
+            MatchMode::Exact => 1.0,
+            MatchMode::Fuzzy { threshold } | MatchMode::Both { threshold } => threshold,
+        }
     }
 }
 
@@ -180,82 +172,112 @@ fn validate_threshold(threshold: f64) -> Result<(), JsError> {
     Ok(())
 }
 
-fn to_algorithm(algorithm: WasmAlgorithm) -> Result<Algorithm, JsError> {
-    Algorithm::try_from(algorithm as i8).map_err(|err| JsError::new(&err.to_string()))
+const fn to_algorithm(algorithm: WasmAlgorithm) -> Algorithm {
+    // SAFETY: `WasmAlgorithm` is `#[repr(i8)]` with the exact same `-1..=45` discriminants as `Algorithm`.
+    unsafe { std::mem::transmute::<i8, Algorithm>(algorithm as i8) }
+}
+
+fn preview_for_error(input: &str) -> String {
+    const MAX_CHARS: usize = 64;
+    let mut chars = input.chars();
+    let prefix: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix:?}...")
+    } else {
+        format!("{input:?}")
+    }
+}
+
+struct JsKeys {
+    text: JsValue,
+    start: JsValue,
+    len: JsValue,
+    kind: JsValue,
+    offset: JsValue,
+    score: JsValue,
+    exact: JsValue,
+    fuzzy: JsValue,
+}
+
+thread_local! {
+    static JS_KEYS: JsKeys = JsKeys {
+        text: JsValue::from_str("text"),
+        start: JsValue::from_str("start"),
+        len: JsValue::from_str("len"),
+        kind: JsValue::from_str("kind"),
+        offset: JsValue::from_str("offset"),
+        score: JsValue::from_str("score"),
+        exact: JsValue::from_str("exact"),
+        fuzzy: JsValue::from_str("fuzzy"),
+    };
 }
 
 fn js_token_from_rust(token: &Token) -> Object {
     let obj = Object::new();
-    let _ = Reflect::set(&obj, &JsValue::from_str("text"), &JsValue::from_str(&token.text));
-    let _ = Reflect::set(
-        &obj,
-        &JsValue::from_str("start"),
-        &JsValue::from_f64(f64::from(token.start)),
-    );
-    let _ = Reflect::set(
-        &obj,
-        &JsValue::from_str("len"),
-        &JsValue::from_f64(f64::from(token.len)),
-    );
+    JS_KEYS.with(|keys| {
+        let _ = Reflect::set(&obj, &keys.text, &JsValue::from_str(&token.text));
+        let _ = Reflect::set(&obj, &keys.start, &JsValue::from_f64(f64::from(token.start)));
+        let _ = Reflect::set(&obj, &keys.len, &JsValue::from_f64(f64::from(token.len)));
+    });
     obj
 }
 
 fn js_match_from_rust(result: MatchResult) -> Object {
     let obj = Object::new();
-    match result {
+    JS_KEYS.with(|keys| match result {
         MatchResult::Exact { offset, len } => {
-            let _ = Reflect::set(&obj, &JsValue::from_str("kind"), &JsValue::from_str("exact"));
-            let _ = Reflect::set(
-                &obj,
-                &JsValue::from_str("offset"),
-                &JsValue::from_f64(f64::from(offset)),
-            );
-            let _ = Reflect::set(&obj, &JsValue::from_str("len"), &JsValue::from_f64(f64::from(len)));
+            let _ = Reflect::set(&obj, &keys.kind, &keys.exact);
+            let _ = Reflect::set(&obj, &keys.offset, &JsValue::from_f64(f64::from(offset)));
+            let _ = Reflect::set(&obj, &keys.len, &JsValue::from_f64(f64::from(len)));
         }
         MatchResult::Fuzzy { offset, len, score } => {
-            let _ = Reflect::set(&obj, &JsValue::from_str("kind"), &JsValue::from_str("fuzzy"));
-            let _ = Reflect::set(
-                &obj,
-                &JsValue::from_str("offset"),
-                &JsValue::from_f64(f64::from(offset)),
-            );
-            let _ = Reflect::set(&obj, &JsValue::from_str("len"), &JsValue::from_f64(f64::from(len)));
-            let _ = Reflect::set(&obj, &JsValue::from_str("score"), &JsValue::from_f64(score));
+            let _ = Reflect::set(&obj, &keys.kind, &keys.fuzzy);
+            let _ = Reflect::set(&obj, &keys.offset, &JsValue::from_f64(f64::from(offset)));
+            let _ = Reflect::set(&obj, &keys.len, &JsValue::from_f64(f64::from(len)));
+            let _ = Reflect::set(&obj, &keys.score, &JsValue::from_f64(score));
         }
-    }
+    });
     obj
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn parse_u32_f64(raw: f64) -> Option<u32> {
     (raw.is_finite() && raw >= 0.0 && raw <= f64::from(u32::MAX) && raw.fract() == 0.0).then_some(raw as u32)
 }
 
-fn read_u32_prop(obj: &JsValue, key: &str, index: u32, label: &str) -> Result<u32, JsError> {
-    let raw = Reflect::get(obj, &JsValue::from_str(key))
-        .map_err(|_| JsError::new(&format!("{label}[{index}].{key} is missing")))?
+fn read_u32_prop(obj: &JsValue, key: &JsValue, key_name: &str, index: u32, label: &str) -> Result<u32, JsError> {
+    let raw = Reflect::get(obj, key)
+        .map_err(|_| JsError::new(&format!("{label}[{index}].{key_name} is missing")))?
         .as_f64()
-        .ok_or_else(|| JsError::new(&format!("{label}[{index}].{key} must be a number")))?;
-    parse_u32_f64(raw)
-        .ok_or_else(|| JsError::new(&format!("{label}[{index}].{key} must be a non-negative 32-bit integer")))
+        .ok_or_else(|| JsError::new(&format!("{label}[{index}].{key_name} must be a number")))?;
+    parse_u32_f64(raw).ok_or_else(|| {
+        JsError::new(&format!(
+            "{label}[{index}].{key_name} must be a non-negative 32-bit integer"
+        ))
+    })
 }
 
 fn tokens_from_js(array: &Array, label: &str) -> Result<Vec<Token>, JsError> {
-    let mut out = Vec::with_capacity(array.length() as usize);
-    for index in 0..array.length() {
-        let item = array.get(index);
-        if !item.is_object() || item.is_null() {
-            return Err(JsError::new(&format!("{label}[{index}] must be a Token object")));
-        }
-        let text = Reflect::get(&item, &JsValue::from_str("text"))
-            .map_err(|_| JsError::new(&format!("{label}[{index}].text is missing")))?
-            .as_string()
-            .ok_or_else(|| JsError::new(&format!("{label}[{index}].text must be a string")))?;
-        let start = read_u32_prop(&item, "start", index, label)?;
-        let len = read_u32_prop(&item, "len", index, label)?;
-        out.push(Token { text, start, len });
+    if !Array::is_array(array) {
+        return Err(JsError::new(&format!("{label} must be an Array")));
     }
-    Ok(out)
+    let len = array.length();
+    let mut out = Vec::with_capacity((len as usize).min(4096));
+    JS_KEYS.with(|keys| {
+        for index in 0..len {
+            let item = array.get(index);
+            if !item.is_object() || item.is_null() {
+                return Err(JsError::new(&format!("{label}[{index}] must be a Token object")));
+            }
+            let text = Reflect::get(&item, &keys.text)
+                .map_err(|_| JsError::new(&format!("{label}[{index}].text is missing")))?
+                .as_string()
+                .ok_or_else(|| JsError::new(&format!("{label}[{index}].text must be a string")))?;
+            let start = read_u32_prop(&item, &keys.start, "start", index, label)?;
+            let len = read_u32_prop(&item, &keys.len, "len", index, label)?;
+            out.push(Token { text, start, len });
+        }
+        Ok(out)
+    })
 }
 
 /// Tokenizes `text` according to `algorithm`.
@@ -264,7 +286,7 @@ fn tokens_from_js(array: &Array, label: &str) -> Result<Vec<Token>, JsError> {
 /// Returns a JS error if `algorithm` is invalid, lacks compiled tokenizer support, or misses a dictionary.
 #[wasm_bindgen(js_name = tokenize, unchecked_return_type = "Token[]")]
 pub fn tokenize(text: &str, algorithm: WasmAlgorithm, case_sensitive: bool) -> Result<Array, JsError> {
-    let alg = to_algorithm(algorithm)?;
+    let alg = to_algorithm(algorithm);
     let tokens =
         language_tokenizer::tokenize(text, alg, case_sensitive).map_err(|err| JsError::new(&err.to_string()))?;
     let out = Array::new_with_length(u32::try_from(tokens.len()).unwrap_or(u32::MAX));
@@ -280,9 +302,8 @@ pub fn tokenize(text: &str, algorithm: WasmAlgorithm, case_sensitive: bool) -> R
 /// Finds the first match of `needle` tokens within `haystack` tokens, or returns `undefined` if none match.
 ///
 /// # Errors
-/// Returns a JS error if `algorithm` is invalid or either token array is malformed.
+/// Returns a JS error if either token array is malformed.
 #[wasm_bindgen(js_name = findMatch, unchecked_return_type = "MatchResult | undefined")]
-#[allow(clippy::needless_pass_by_value)]
 pub fn find_match(
     #[wasm_bindgen(unchecked_param_type = "Token[]")] haystack: &Array,
     #[wasm_bindgen(unchecked_param_type = "Token[]")] needle: &Array,
@@ -290,7 +311,7 @@ pub fn find_match(
     mode: &WasmMatchMode,
     permissive: bool,
 ) -> Result<JsValue, JsError> {
-    let alg = to_algorithm(algorithm)?;
+    let alg = to_algorithm(algorithm);
     let hay = tokens_from_js(haystack, "haystack")?;
     let ndl = tokens_from_js(needle, "needle")?;
     Ok(language_tokenizer::find_match(&hay, &ndl, alg, mode.inner, permissive)
@@ -300,9 +321,8 @@ pub fn find_match(
 /// Finds all matches of `needle` tokens within `haystack` tokens, in haystack order.
 ///
 /// # Errors
-/// Returns a JS error if `algorithm` is invalid or either token array is malformed.
+/// Returns a JS error if either token array is malformed.
 #[wasm_bindgen(js_name = findAllMatches, unchecked_return_type = "MatchResult[]")]
-#[allow(clippy::needless_pass_by_value)]
 pub fn find_all_matches(
     #[wasm_bindgen(unchecked_param_type = "Token[]")] haystack: &Array,
     #[wasm_bindgen(unchecked_param_type = "Token[]")] needle: &Array,
@@ -310,7 +330,7 @@ pub fn find_all_matches(
     mode: &WasmMatchMode,
     permissive: bool,
 ) -> Result<Array, JsError> {
-    let alg = to_algorithm(algorithm)?;
+    let alg = to_algorithm(algorithm);
     let hay = tokens_from_js(haystack, "haystack")?;
     let ndl = tokens_from_js(needle, "needle")?;
     let matches = language_tokenizer::find_all_matches(&hay, &ndl, alg, mode.inner, permissive);
@@ -325,12 +345,10 @@ pub fn find_all_matches(
 }
 
 /// Returns the canonical ASCII name of `algorithm`.
-///
-/// # Errors
-/// Returns a JS error if `algorithm` is invalid.
 #[wasm_bindgen(js_name = algorithmName)]
-pub fn algorithm_name(algorithm: WasmAlgorithm) -> Result<String, JsError> {
-    Ok(to_algorithm(algorithm)?.name().to_owned())
+#[must_use]
+pub fn algorithm_name(algorithm: WasmAlgorithm) -> String {
+    to_algorithm(algorithm).name().to_owned()
 }
 
 /// Parses an algorithm name case-insensitively (e.g. `"english"`, `"EarlyModernEnglish"`).
@@ -344,28 +362,31 @@ pub fn algorithm_from_name(name: &str) -> Result<WasmAlgorithm, JsError> {
             // SAFETY: `WasmAlgorithm` is `#[repr(i8)]` with the same `-1..=45` discriminants as `Algorithm`.
             unsafe { std::mem::transmute::<i8, WasmAlgorithm>(alg as i8) }
         })
-        .ok_or_else(|| JsError::new(&format!("unknown algorithm name: {name:?}")))
+        .ok_or_else(|| JsError::new(&format!("unknown algorithm name: {}", preview_for_error(name))))
 }
 
 /// Returns `true` if `algorithm` uses a Snowball stemmer.
 #[wasm_bindgen(js_name = isSnowballAlgorithm)]
 #[must_use]
+
 pub fn is_snowball_algorithm(algorithm: WasmAlgorithm) -> bool {
-    Algorithm::try_from(algorithm as i8).is_ok_and(Algorithm::is_snowball)
+    to_algorithm(algorithm).is_snowball()
 }
 
 /// Returns `true` if `algorithm` is Japanese, Chinese, or Korean.
 #[wasm_bindgen(js_name = isCjkAlgorithm)]
 #[must_use]
+
 pub fn is_cjk_algorithm(algorithm: WasmAlgorithm) -> bool {
-    Algorithm::try_from(algorithm as i8).is_ok_and(Algorithm::is_cjk)
+    to_algorithm(algorithm).is_cjk()
 }
 
 /// Returns `true` if `algorithm` is a Southeast Asian language.
 #[wasm_bindgen(js_name = isSoutheastAsianAlgorithm)]
 #[must_use]
+
 pub fn is_southeast_asian_algorithm(algorithm: WasmAlgorithm) -> bool {
-    Algorithm::try_from(algorithm as i8).is_ok_and(Algorithm::is_southeast_asian)
+    to_algorithm(algorithm).is_southeast_asian()
 }
 
 /// Selects which embedded Japanese dictionary to fall back to when built with `japanese-lindera`.
@@ -402,9 +423,9 @@ pub fn set_japanese_embedded_dictionary(kind: WasmJapaneseDictionaryKind) -> Res
 /// Returns a JS error if `algorithm` is invalid, `lindera-bundle` and a `*-lindera` feature are not compiled in,
 /// or `bundle` is not a valid Lindera dictionary zip archive.
 #[wasm_bindgen(js_name = setDictionaryBundle)]
-#[allow(clippy::needless_pass_by_value)]
+
 pub fn set_dictionary_bundle(algorithm: WasmAlgorithm, bundle: Option<Vec<u8>>) -> Result<bool, JsError> {
-    let alg = to_algorithm(algorithm)?;
+    let alg = to_algorithm(algorithm);
     #[cfg(all(
         feature = "lindera-bundle",
         any(
@@ -461,9 +482,9 @@ mod tests {
     fn algorithm_conversions_cover_all_discriminants() {
         for raw in (Algorithm::None as i8..).take_while(|&raw| Algorithm::try_from(raw).is_ok()) {
             let wasm_alg: WasmAlgorithm = unsafe { std::mem::transmute(raw) };
-            let name = algorithm_name(wasm_alg).unwrap();
+            let name = algorithm_name(wasm_alg);
             assert_eq!(algorithm_from_name(&name.to_ascii_lowercase()).unwrap(), wasm_alg);
-            let rust_alg = to_algorithm(wasm_alg).unwrap();
+            let rust_alg = to_algorithm(wasm_alg);
             assert_eq!(is_snowball_algorithm(wasm_alg), rust_alg.is_snowball());
             assert_eq!(is_cjk_algorithm(wasm_alg), rust_alg.is_cjk());
             assert_eq!(is_southeast_asian_algorithm(wasm_alg), rust_alg.is_southeast_asian());

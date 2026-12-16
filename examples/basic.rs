@@ -1,8 +1,3 @@
-//! Basic tokenization and text matching across languages using `language-tokenizer`.
-//!
-//! Run with:
-//! `cargo run --example basic --features "snowball,japanese-icu,southeast-asian"`
-
 use language_tokenizer::{Algorithm, MatchMode, MatchResult, find_all_matches, find_match, tokenize};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

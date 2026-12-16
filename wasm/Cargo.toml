@@ -5,9 +5,24 @@ authors.workspace = true
 edition.workspace = true
 description = "WebAssembly (wasm-bindgen) bindings for language-tokenizer."
 repository.workspace = true
+documentation = "https://github.com/savannstm/language-tokenizer/tree/master/wasm"
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+    "-O3",
+    "--converge",
+    "--low-memory-unused",
+    "--strip-producers",
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+    "--enable-multivalue",
+    "--enable-reference-types",
+]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

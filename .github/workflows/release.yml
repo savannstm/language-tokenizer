@@ -14,6 +14,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
       startsWith(github.event.workflow_run.head_commit.message, 'Release v')
     runs-on: ubuntu-24.04
@@ -40,15 +41,21 @@ jobs:
           [[ "$SUBJECT" == "Release v$VERSION" ]] || { echo "Expected release subject Release v$VERSION"; exit 1; }
           TAG="v$VERSION"
           cat > notes.md <<'EOF'
-          Prebuilt libraries are attached. See the [README.md](https://github.com/@REPO@/blob/@TAG@/README.md) for usage.
+          Prebuilt libraries are attached. Start with the README of the part you use:
+
+          - C library: [capi/README.md](https://github.com/@REPO@/blob/@TAG@/capi/README.md)
+          - WASM: [wasm/README.md](https://github.com/@REPO@/blob/@TAG@/wasm/README.md)
+          - Python: [python/README.md](https://github.com/@REPO@/blob/@TAG@/python/README.md)
+          - Rust crate: [README.md](https://github.com/@REPO@/blob/@TAG@/README.md)
 
           | Archive | Contents |
           | --- | --- |
-          | `language-tokenizer-x86_64-unknown-linux-gnu-std.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer.h` |
+          | `language-tokenizer-x86_64-unknown-linux-gnu-std.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer/language_tokenizer.h` |
           | `language-tokenizer-x86_64-pc-windows-msvc-std.tar.gz` | Windows x86_64 C library: `language_tokenizer.dll`, `language_tokenizer.dll.lib`, `language_tokenizer.lib`, `language_tokenizer.pdb`, header |
           | `language-tokenizer-wasm.tar.gz` | Wasm package for `--target web` |
           | `language_tokenizer-*-cp310-abi3-win_amd64.whl` | Python 3.10+ Windows x86-64 bindings; runtime CJK dictionaries |
-          | `language_tokenizer-*-cp310-abi3-manylinux_2_17_x86_64*.whl` | Python 3.10+ Linux x86-64 bindings; runtime CJK dictionaries |
+          | `language_tokenizer-*-cp310-abi3-manylinux_2_28_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (glibc 2.28+); runtime CJK dictionaries |
+          | `language_tokenizer-*-cp310-abi3-musllinux_1_2_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (musl 1.2+); runtime CJK dictionaries |
 
           Each archive includes LICENSE.md. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
           EOF
@@ -57,8 +64,11 @@ jobs:
           mkdir assets
           find dist -name '*.tar.gz' -exec mv -t assets {} +
           find dist -name '*.whl' -exec mv -t assets {} +
-          python3 -c 'import pathlib; wheels=list(pathlib.Path("assets").glob("*.whl")); assert len(wheels)==2; assert sum("-cp310-abi3-win_amd64.whl" in p.name for p in wheels)==1; assert sum("-cp310-abi3-manylinux_2_17_x86_64" in p.name for p in wheels)==1'
-          for wheel in assets/*.whl; do [[ "${wheel##*/}" == "language_tokenizer-${VERSION}-"* ]] || exit 1; done
+          wheels=(assets/*.whl)
+          [[ "${#wheels[@]}" -eq 3 ]]
+          for platform in win_amd64 manylinux_2_28_x86_64 musllinux_1_2_x86_64; do
+            [[ -f "assets/language_tokenizer-$VERSION-cp310-abi3-$platform.whl" ]]
+          done
           archives=(assets/*.tar.gz)
           [[ "${#archives[@]}" -eq 3 && -f "${archives[0]}" ]]
           (cd assets && sha256sum *.tar.gz *.whl > SHA256SUMS.txt)

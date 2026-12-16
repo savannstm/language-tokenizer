@@ -12,7 +12,7 @@ publish = false
 
 [lib]
 name = "_native"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [features]
 default = ["full", "lindera-bundle"]

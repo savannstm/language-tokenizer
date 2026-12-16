@@ -18,6 +18,7 @@ __all__ = [
 ]
 
 _ALGORITHMS = {entry[0]: entry[1:] for entry in _native.algorithms()}
+_ALGORITHMS_BY_NAME = {metadata[0].lower(): value for value, metadata in _ALGORITHMS.items()}
 
 
 class Algorithm(IntEnum):
@@ -79,11 +80,8 @@ class Algorithm(IntEnum):
     def from_name(cls, name: str) -> "Algorithm | None":
         if not name.isascii():
             return None
-        name = name.lower()
-        for value, metadata in _ALGORITHMS.items():
-            if metadata[0].lower() == name:
-                return cls(value)
-        return None
+        value = _ALGORITHMS_BY_NAME.get(name.lower())
+        return cls(value) if value is not None else None
 
     @property
     def canonical_name(self) -> str:
@@ -176,10 +174,7 @@ def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Toke
 
 
 def _matches(haystack, needle, algorithm, mode, permissive, all_matches):
-    # Snapshot mutable tokens before Rust releases the GIL.
-    hay = [(token.text, token.start, token.len) for token in haystack]
-    ndl = [(token.text, token.start, token.len) for token in needle]
-    return _native.find_matches(hay, ndl, Algorithm(algorithm),
+    return _native.find_matches(haystack, needle, Algorithm(algorithm),
                                 ("exact", "fuzzy", "both").index(mode.kind),
                                 mode.threshold if mode.threshold is not None else 1.0,
                                 permissive, all_matches)
@@ -197,7 +192,7 @@ def find_all_matches(haystack: Sequence[Token], needle: Sequence[Token], algorit
 
 
 def set_dictionary_path(algorithm: Algorithm, path: str | PathLike[str] | None) -> bool:
-    return _call(_native.set_dictionary_path, Algorithm(algorithm), None if path is None else fspath(path))
+    return _native.set_dictionary_path(Algorithm(algorithm), None if path is None else fspath(path))
 
 
 def set_dictionary_bundle(algorithm: Algorithm, bundle: bytes | None) -> bool:

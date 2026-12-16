@@ -78,10 +78,7 @@ fn emit_stemmer_link(force_static: bool) {
 }
 
 #[cfg(feature = "snowball")]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Keep the complete format operation or test scenario together."
-)]
+#[allow(clippy::too_many_lines)]
 fn build_snowball() {
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};

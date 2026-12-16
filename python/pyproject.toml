@@ -9,9 +9,10 @@ requires-python = ">=3.10"
 description = "Linguistic tokenization and text matching for more than 40 languages"
 readme = "README.md"
 license = "WTFPL"
-license-files = ["LICENSE.md", "SNOWBALL-LICENSE"]
+license-files = ["LICENSE.txt", "SNOWBALL-LICENSE"]
 
 [tool.maturin]
 python-source = "bindings"
 module-name = "language_tokenizer._native"
 profile = "python-dist"
+locked = true

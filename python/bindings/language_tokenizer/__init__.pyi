@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import IntEnum
 from os import PathLike
-from typing import Sequence
+from typing import Literal, Sequence
 
 class Algorithm(IntEnum):
     NONE = -1
@@ -53,11 +53,8 @@ class Algorithm(IntEnum):
     KHMER = 45
 
     @classmethod
-    def _missing_(cls, value):
-        ...
-
-    @classmethod
     def from_name(cls, name: str) -> 'Algorithm | None':
+        """The algorithm with this name, ignoring case, or `None`."""
         ...
 
     @property
@@ -87,28 +84,28 @@ class Token:
     start: int
     len: int
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         ...
     __hash__ = None  # type: ignore[assignment]
 
 @dataclass(frozen=True)
 class MatchMode:
-    kind: str
+    kind: Literal["exact", "fuzzy", "both"]
     threshold: float | None = None
-
-    def __post_init__(self):
-        ...
 
     @classmethod
     def exact(cls) -> 'MatchMode':
+        """Only identical tokens match."""
         ...
 
     @classmethod
     def fuzzy(cls, threshold: float) -> 'MatchMode':
+        """Match by similarity, at or above `threshold` in [0, 1]."""
         ...
 
     @classmethod
     def both(cls, threshold: float) -> 'MatchMode':
+        """Exact matching with fuzzy fallback at `threshold` in [0, 1]."""
         ...
 
 @dataclass(frozen=True)
@@ -118,25 +115,31 @@ class MatchResult:
     score: float | None = None
 
     @property
-    def kind(self) -> str:
+    def kind(self) -> Literal["exact", "fuzzy"]:
         ...
 
 def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Token]:
+    """Split `text` into normalized words. Raises `NoTokenizerError` or `NoDictionaryError`."""
     ...
 
 def find_match(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> MatchResult | None:
+    """The first place `needle` appears in `haystack`, or `None`. Offsets count characters of the text."""
     ...
 
 def find_all_matches(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> list[MatchResult]:
+    """Every place `needle` appears in `haystack`, in order."""
     ...
 
 def set_dictionary_path(algorithm: Algorithm, path: str | PathLike[str] | None) -> bool:
+    """Use a compiled Lindera dictionary directory, before the language's first use. Returns whether it applied."""
     ...
 
 def set_dictionary_bundle(algorithm: Algorithm, bundle: bytes | None) -> bool:
+    """The same from the bytes of a zipped dictionary."""
     ...
 
 def set_japanese_embedded_dictionary(kind: JapaneseDictionaryKind) -> bool:
+    """Choose which embedded Japanese dictionary to fall back to."""
     ...
 
 __version__: str

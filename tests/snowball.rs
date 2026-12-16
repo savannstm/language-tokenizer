@@ -1,11 +1,3 @@
-#![allow(
-    clippy::assert_is_empty,
-    reason = "Keep the existing explicit API and format-oriented organization."
-)]
-#![allow(
-    clippy::cast_possible_truncation,
-    reason = "Fixture values are bounded or intentionally reduced to wire-format bytes."
-)]
 #![cfg(feature = "snowball")]
 
 use language_tokenizer::*;
@@ -331,7 +323,6 @@ fn snowball_case_sensitivity_controls_token_text() {
 }
 
 #[test]
-#[allow(clippy::cmp_owned)]
 fn token_equals_str_and_string_by_text() {
     let token = tokenize("cat", Algorithm::English, false).unwrap().remove(0);
 
@@ -1342,14 +1333,15 @@ fn italian_and_portuguese_elisions_match_their_full_words() {
 
 #[test]
 fn dotted_capital_i_lowercases_to_plain_i_outside_turkish() {
-    assert_eq!(
-        texts("İstanbul ISTANBUL", Algorithm::English, false),
-        ["istanbul", "istanbul"]
-    );
+    for algorithm in [Algorithm::English, Algorithm::Greek, Algorithm::Armenian] {
+        assert_eq!(texts("İstanbul ISTANBUL", algorithm, false), ["istanbul", "istanbul"]);
+    }
 
-    let haystack = tokenize("İstanbul", Algorithm::German, true).unwrap();
-    let needle = tokenize("Istanbul", Algorithm::German, true).unwrap();
-    assert!(find_match(&haystack, &needle, Algorithm::German, MatchMode::Exact, true).is_some());
+    for algorithm in [Algorithm::German, Algorithm::Greek, Algorithm::Armenian] {
+        let haystack = tokenize("İstanbul", algorithm, true).unwrap();
+        let needle = tokenize("Istanbul", algorithm, true).unwrap();
+        assert!(find_match(&haystack, &needle, algorithm, MatchMode::Exact, true).is_some());
+    }
 }
 
 #[test]

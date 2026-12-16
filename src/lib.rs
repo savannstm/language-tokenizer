@@ -1,5 +1,4 @@
-#![allow(clippy::cast_possible_truncation)]
-#![doc = include_str!("../README.md")]
+#![cfg_attr(any(feature = "snowball", not(doctest)), doc = include_str!("../README.md"))]
 
 #[cfg(all(feature = "snowball", feature = "system-snowball"))]
 compile_error!("features `snowball` and `system-snowball` are mutually exclusive; enable only one");
@@ -83,7 +82,6 @@ pub(crate) const fn normalize_punctuation(c: char) -> char {
 /// # }
 /// ```
 ///
-#[cfg_attr(not(any(snowball_backend, feature = "southeast-asian")), allow(unused_variables))]
 pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Result<Vec<Token>, Error> {
     if algorithm.is_snowball() {
         #[cfg(snowball_backend)]

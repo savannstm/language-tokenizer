@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+import io
 import math
 import os
 from pathlib import Path
 import subprocess
 import sys
 import unittest
+import zipfile
 
 import language_tokenizer as lt
 
@@ -18,6 +20,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(sum((algorithm.is_snowball(), algorithm.is_cjk(),
                                   algorithm.is_southeast_asian())), algorithm != lt.Algorithm.NONE)
         self.assertIsNone(lt.Algorithm.from_name("unknown"))
+        self.assertIsNone(lt.Algorithm.from_name("englísh"))
         for value in (-2, 46, 1000):
             with self.assertRaises(lt.UnknownAlgorithm) as caught:
                 lt.Algorithm(value)
@@ -28,6 +31,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(tokens, ["cat", "co2"])
         self.assertEqual([(t.start, t.len) for t in tokens], [(2, 4), (7, 3)])
         self.assertEqual(lt.Token("cat", 0, 3), lt.Token("cat", 99, 1))
+        self.assertNotEqual(lt.Token("cat", 0, 3), 1)
+        with self.assertRaises(TypeError):
+            hash(lt.Token("cat", 0, 3))
+        cased = lt.tokenize("Running Cats", lt.Algorithm.ENGLISH, True)
+        self.assertEqual(cased, ["Run", "Cat"])
         tokens[0].text = "custom"
         self.assertEqual(tokens[0], "custom")
         self.assertEqual(lt.tokenize("", lt.Algorithm.ENGLISH, False), [])
@@ -42,12 +50,17 @@ class ApiTests(unittest.TestCase):
         hay = [lt.Token("cat", 2, 3), lt.Token("cats", 7, 4), lt.Token("cat", 12, 3)]
         needle = [lt.Token("cat", 0, 3)]
         args = (lt.Algorithm.ENGLISH, lt.MatchMode.exact(), False)
-        self.assertEqual(lt.find_match(hay, needle, *args), lt.MatchResult(2, 3))
+        exact = lt.find_match(hay, needle, *args)
+        self.assertEqual(exact, lt.MatchResult(2, 3))
+        self.assertEqual(exact.kind, "exact")
+        self.assertIsNone(exact.score)
         self.assertEqual(lt.find_all_matches(hay, needle, *args),
                          [lt.MatchResult(2, 3), lt.MatchResult(12, 3)])
         fuzzy = lt.find_match(hay[1:], needle, lt.Algorithm.ENGLISH, lt.MatchMode.fuzzy(.7), False)
         self.assertEqual(fuzzy.kind, "fuzzy")
         self.assertAlmostEqual(fuzzy.score, .75)
+        self.assertIsNotNone(lt.find_match(hay[1:], needle, lt.Algorithm.ENGLISH, lt.MatchMode.fuzzy(0.0), False))
+        self.assertIsNone(lt.find_match(hay[1:2], needle, lt.Algorithm.ENGLISH, lt.MatchMode.fuzzy(1.0), False))
         both = lt.find_match(hay[1:], needle, lt.Algorithm.ENGLISH, lt.MatchMode.both(.7), False)
         self.assertEqual(both, lt.MatchResult(12, 3))
         self.assertIsNone(lt.find_match(hay, [], *args))
@@ -59,6 +72,11 @@ class ApiTests(unittest.TestCase):
         for offset in (-1, 2**32):
             with self.assertRaises(OverflowError):
                 lt.find_match([lt.Token("cat", offset, 3)], needle, *args)
+            with self.assertRaises(OverflowError):
+                lt.find_match([lt.Token("cat", 0, offset)], needle, *args)
+        for bad_args in (("invalid", None), ("exact", 0.5), ("fuzzy", None), ("both", None)):
+            with self.assertRaises(ValueError):
+                lt.MatchMode(*bad_args)
         for threshold in (-.1, 1.1, math.nan, math.inf):
             for constructor in (lt.MatchMode.fuzzy, lt.MatchMode.both):
                 with self.assertRaises(ValueError):
@@ -74,18 +92,28 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(list(executor.map(work, range(16))), [expected] * 16)
 
     def test_dictionary_errors(self):
+        empty_zip = io.BytesIO()
+        with zipfile.ZipFile(empty_zip, "w"):
+            pass
+        empty_zip_bytes = empty_zip.getvalue()
+
         for algorithm in (lt.Algorithm.JAPANESE, lt.Algorithm.CHINESE, lt.Algorithm.KOREAN):
+            self.assertTrue(lt.set_dictionary_path(algorithm, "missing-dictionary"))
             self.assertTrue(lt.set_dictionary_path(algorithm, Path("missing-dictionary")))
             with self.assertRaises(lt.NoDictionaryError) as caught:
                 lt.tokenize("東京", algorithm, False)
             self.assertEqual(caught.exception.algorithm, algorithm)
             self.assertTrue(caught.exception.cause)
             self.assertTrue(lt.set_dictionary_path(algorithm, None))
-            with self.assertRaises(lt.NoDictionaryError):
-                lt.set_dictionary_bundle(algorithm, b"not a ZIP")
+            for payload in (b"not a ZIP", empty_zip_bytes):
+                with self.assertRaises(lt.NoDictionaryError) as caught:
+                    lt.set_dictionary_bundle(algorithm, payload)
+                self.assertEqual(caught.exception.algorithm, algorithm)
+                self.assertTrue(caught.exception.cause)
             self.assertTrue(lt.set_dictionary_bundle(algorithm, None))
-        self.assertFalse(lt.set_dictionary_path(lt.Algorithm.ENGLISH, None))
-        self.assertFalse(lt.set_dictionary_bundle(lt.Algorithm.ENGLISH, None))
+        for non_cjk in (lt.Algorithm.ENGLISH, lt.Algorithm.THAI, lt.Algorithm.NONE):
+            self.assertFalse(lt.set_dictionary_path(non_cjk, None))
+            self.assertFalse(lt.set_dictionary_bundle(non_cjk, None))
         self.assertTrue(lt.set_japanese_embedded_dictionary(lt.JapaneseDictionaryKind.UNIDIC))
 
     def test_runtime_dictionaries(self):

@@ -12,10 +12,6 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "Fixture values are bounded or intentionally reduced to wire-format bytes."
-    )]
     const fn usize(&mut self, bound: usize) -> usize {
         (self.next_u64() % bound as u64) as usize
     }
@@ -285,7 +281,7 @@ fn verify_tokens_and_matching(input: &str, algorithm: Algorithm, case_sensitive:
         return;
     }
 
-    let needle = &tokens[..1.min(tokens.len())];
+    let needle = &tokens[..1];
     let run_fuzzy = tokens.len() <= 32 && tokens.iter().all(|t| t.text.chars().count() <= 128);
     for permissive in [false, true] {
         let modes: &[MatchMode] = if run_fuzzy {
@@ -298,22 +294,30 @@ fn verify_tokens_and_matching(input: &str, algorithm: Algorithm, case_sensitive:
             &[MatchMode::Exact]
         };
         for &mode in modes {
-            if let Some(m) = find_match(tokens, needle, algorithm, mode, permissive) {
+            let first = find_match(tokens, needle, algorithm, mode, permissive)
+                .unwrap_or_else(|| panic!("{algorithm} failed to self-match first token in mode {mode:?}"));
+            let (offset, len) = match first {
+                MatchResult::Exact { offset, len } => (offset, len),
+                MatchResult::Fuzzy { offset, len, score } => {
+                    assert!((0.0..=1.0).contains(&score), "invalid score {score}");
+                    (offset, len)
+                }
+            };
+            assert!(
+                offset as usize + len as usize <= char_count,
+                "{algorithm} match out of bounds: ({offset}, {len}) vs {char_count}"
+            );
+            let all = find_all_matches(tokens, needle, algorithm, mode, permissive);
+            if !matches!(mode, MatchMode::Both { .. }) {
+                assert_eq!(Some(first), all.first().copied(), "{algorithm} mode {mode:?}");
+            }
+            for m in all {
                 let (offset, len) = match m {
                     MatchResult::Exact { offset, len } => (offset, len),
                     MatchResult::Fuzzy { offset, len, score } => {
                         assert!((0.0..=1.0).contains(&score), "invalid score {score}");
                         (offset, len)
                     }
-                };
-                assert!(
-                    offset as usize + len as usize <= char_count,
-                    "{algorithm} match out of bounds: ({offset}, {len}) vs {char_count}"
-                );
-            }
-            for m in find_all_matches(tokens, needle, algorithm, mode, permissive) {
-                let (offset, len) = match m {
-                    MatchResult::Exact { offset, len } | MatchResult::Fuzzy { offset, len, .. } => (offset, len),
                 };
                 assert!(offset as usize + len as usize <= char_count);
             }
@@ -442,6 +446,7 @@ fn snowball_data_wordlists_never_panic_and_keep_valid_spans() {
                 let char_count = batch.chars().count();
                 let mut prev = 0;
                 for token in &tokens {
+                    assert!(!token.text.is_empty() && token.len > 0);
                     assert!(token.start >= prev && token.start as usize + token.len as usize <= char_count);
                     prev = token.start;
                 }
@@ -451,13 +456,15 @@ fn snowball_data_wordlists_never_panic_and_keep_valid_spans() {
         if !batch.is_empty() {
             let tokens = tokenize(&batch, algorithm, false).unwrap();
             let char_count = batch.chars().count();
+            let mut prev = 0;
             for token in &tokens {
-                assert!(token.start as usize + token.len as usize <= char_count);
+                assert!(!token.text.is_empty() && token.len > 0);
+                assert!(token.start >= prev && token.start as usize + token.len as usize <= char_count);
+                prev = token.start;
             }
         }
     }
 }
 
 #[cfg(not(feature = "snowball"))]
-#[allow(dead_code)]
 fn _unused_path_anchor(_: &Path) {}

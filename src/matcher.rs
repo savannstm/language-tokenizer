@@ -1,7 +1,28 @@
+//! Search one token sequence for another. [`find_match`](crate::find_match) returns the first hit and
+//! [`find_all_matches`](crate::find_all_matches) every one, exactly or by similarity. Offsets and lengths
+//! count characters of the original text.
+//!
+//! ```
+//! # #[cfg(any(feature = "snowball", feature = "system-snowball"))]
+//! # {
+//! use language_tokenizer::{Algorithm, MatchMode, find_all_matches, tokenize};
+//!
+//! let text = tokenize("a cat and two cats", Algorithm::English, false).unwrap();
+//! let query = tokenize("cat", Algorithm::English, false).unwrap();
+//! let hits = find_all_matches(&text, &query, Algorithm::English, MatchMode::Exact, false);
+//! assert_eq!(hits.len(), 2);
+//! # }
+//! ```
+
 use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
 use crate::types::{Algorithm, MatchMode, MatchResult, Token};
+
+fn lowercase_chars(s: &str) -> impl Iterator<Item = char> + '_ {
+    // Unicode lowercases `İ` to `i` and a combining dot, which then matches no other spelling of the word.
+    s.chars().flat_map(|c| if c == 'İ' { 'i' } else { c }.to_lowercase())
+}
 
 fn push_lowercase(s: &str, out: &mut String) {
     if s.is_ascii() {
@@ -9,14 +30,7 @@ fn push_lowercase(s: &str, out: &mut String) {
         out.push_str(s);
         out[start..].make_ascii_lowercase();
     } else {
-        for c in s.chars() {
-            // Unicode lowercases `İ` to `i` and a combining dot, which then matches no other spelling of the word.
-            if c == 'İ' {
-                out.push('i');
-            } else {
-                out.extend(c.to_lowercase());
-            }
-        }
+        out.extend(lowercase_chars(s));
     }
 }
 
@@ -48,13 +62,13 @@ pub fn lowercase_into(word: &str, algorithm: Algorithm, out: &mut String) {
         },
         // A final sigma is the same letter, and the stemmer writes it as `σ`.
         Algorithm::Greek => {
-            for c in word.chars().flat_map(char::to_lowercase) {
+            for c in lowercase_chars(word) {
                 out.push(if c == 'ς' { 'σ' } else { c });
             }
         }
         // The `և` ligature normalizes to `եւ`, but capitalizes as `Եվ`.
         Algorithm::Armenian => {
-            let mut chars = word.chars().flat_map(char::to_lowercase).peekable();
+            let mut chars = lowercase_chars(word).peekable();
             while let Some(c) = chars.next() {
                 if c == 'և' || (c == 'ե' && chars.next_if_eq(&'ւ').is_some()) {
                     out.push_str("եվ");
@@ -173,7 +187,6 @@ impl<'a> Matcher<'a> {
         })
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn token_similarity(&self, a: &str, b: &str, floor: f64) -> Option<f64> {
         if a == b {
             return Some(1.0);
@@ -216,7 +229,6 @@ impl<'a> Matcher<'a> {
         (similarity >= floor).then_some(similarity)
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn fuzzy(&self, position: usize, threshold: f64) -> Option<MatchResult> {
         // Nothing can match outside of the range, and `NaN` fails the check too.
         if !(0.0..=1.0).contains(&threshold) {

@@ -1,74 +1,42 @@
 # language-tokenizer-wasm
 
-WASM bindings for [language-tokenizer](..).
+WebAssembly bindings for [`language-tokenizer`](..).
 
 ## Installation
 
-You can get pre-built WASM bindings through [Releases](https://github.com/savannstm/language-tokenizer/releases/latest).
+For browsers, extract `language-tokenizer-wasm.tar.gz` from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest) into `wasm/pkg/`. To build either target from the repository root, use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
 
-To build it manually, you need [wasm-pack](https://github.com/wasm-bindgen/wasm-pack):
-
-```bash
-wasm-pack build --release --target web # output in pkg/
+```sh
+wasm-pack build wasm --release --target web
+wasm-pack build wasm --release --target nodejs --out-dir pkg-node
 ```
 
-The package includes the full TypeScript reference in its `.d.ts` file.
+Serve the web build over HTTP and await its default initializer once before calling the API. The Node.js build initializes on import.
+
+The default Japanese backend is ICU. To use Lindera, enable `japanese-lindera,lindera-bundle` and supply a compiled dictionary ZIP before tokenizing Japanese for the first time.
+
+```sh
+wasm-pack build wasm --release --target web -- --features japanese-lindera,lindera-bundle
+```
 
 ## Usage
 
-### Find a phrase and display the original text
+- [Browser](examples/index.html) - Tokenize text and inspect the matches. Run `python -m http.server --bind 127.0.0.1 --directory wasm` and open [the example](http://127.0.0.1:8000/examples/).
+- [Node.js](examples/basic.mjs) - Find stemmed matches and segment Japanese and Thai. Run `node wasm/examples/basic.mjs`.
 
-In a browser, serve the web package over HTTP. Initialize it once before tokenizing.
+See the [examples](examples/README.md) and [tests](tests/README.md) for commands and required inputs.
 
-```js
-import init, {
-  Algorithm,
-  MatchMode,
-  tokenize,
-  findMatch,
-} from "./wasm/pkg/language_tokenizer_wasm.js";
+### Find matches in the original text
 
-await init();
-const words = (text) => tokenize(text, Algorithm.English, false);
-const text = "The cats are sleeping";
-const match = findMatch(
-  words(text),
-  words("cat"),
-  Algorithm.English,
-  MatchMode.exact(),
-  false,
-);
-if (match) {
-  // Prints "cats".
-  // Offsets count Unicode code points. Array.from keeps surrogate pairs together.
-  console.log(
-    Array.from(text)
-      .slice(match.offset, match.offset + match.len)
-      .join(""),
-  );
-}
-```
+`tokenize` returns tokens for `findMatch` and `findAllMatches`. Match offsets count Unicode code points. Slice `Array.from(text)` to recover the original span. Missing dictionaries and invalid thresholds throw errors.
 
-### Segment Japanese text with a local dictionary
+Use the same algorithm for the query and the text. See [finding every match](examples/basic.mjs).
 
-The Node build initializes on import. For the Rust example’s Lindera backend, build with
-`wasm-pack build wasm --target nodejs --out-dir pkg-node --locked --no-default-features --features japanese-lindera,lindera-bundle`.
-Supply a ZIP of the compiled dictionary because WASM cannot open a filesystem directory directly.
+### Configure dictionaries
 
-```js
-import { readFile } from "node:fs/promises";
-import tokenizer from "./wasm/pkg-node/language_tokenizer_wasm.js";
+Pass ZIP bytes to `setDictionaryBundle` or select an embedded Japanese dictionary with `setJapaneseEmbeddedDictionary`. Configure each language before its first use. See [runtime dictionaries](examples/runtime_dictionaries.mjs).
 
-const { Algorithm, setDictionaryBundle, tokenize } = tokenizer;
-const bundle = await readFile("./ipadic-neologd.zip");
-if (!setDictionaryBundle(Algorithm.Japanese, bundle)) {
-  throw new Error("Could not configure the Japanese dictionary");
-}
-const tokens = tokenize("日本語の文章です", Algorithm.Japanese, false);
-for (const token of tokens) console.log(token.text);
-```
-
-The default web package uses ICU for Japanese. See the [browser example](examples/index.html) for a complete page.
+The API is documented on its declarations in the generated `language_tokenizer_wasm.d.ts`.
 
 ## License
 

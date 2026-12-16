@@ -1,11 +1,3 @@
-//! Runtime and embedded Lindera dictionary configuration example.
-//!
-//! Run with embedded dictionaries:
-//! `cargo run --example runtime_dictionaries --features "japanese-lindera-embed-ipadic,chinese-lindera-embed,korean-lindera-embed"`
-//!
-//! Or point at on-disk Lindera dictionary directories via `LT_JP_DICT` / `LT_ZH_DICT` / `LT_KO_DICT`:
-//! `LT_JP_DICT=/path/to/ipadic cargo run --example runtime_dictionaries --features "japanese-lindera,chinese-lindera,korean-lindera"`
-
 #[cfg(any(
     feature = "japanese-lindera",
     feature = "chinese-lindera",
@@ -22,10 +14,6 @@ use language_tokenizer::{Algorithm, set_dictionary_path, tokenize};
 #[cfg(feature = "japanese-lindera")]
 use language_tokenizer::{JapaneseDictionaryKind, set_japanese_embedded_dictionary};
 
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "The example keeps one result signature across optional dictionary features."
-)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "japanese-lindera")]
     {

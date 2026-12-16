@@ -13,7 +13,7 @@ on:
         type: number
         default: 60
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 3 * * 1,4"
 
 permissions:
   contents: read
@@ -27,22 +27,13 @@ env:
   NIGHTLY: nightly-2026-12-05
 
 jobs:
-  fuzz:
-    name: Fuzz (${{ matrix.target }})
+  setup:
+    name: Setup AFL++
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ["tokenize", "capi", "lindera", "bundle"]
-    env:
-      FUZZ_WORK: ${{ github.workspace }}/fuzz-work
-      # The fast and ASan builds of the lindera target download the embedded dictionaries once.
-      LINDERA_BUILD_DICTIONARY_CACHE_DIR: ${{ github.workspace }}/fuzz-work/lindera-dicts
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: true
           persist-credentials: false
       # Pinned so that a new nightly, or its LLVM missing from apt.llvm.org, never breaks fuzzing. Bump by hand.
       - uses: dtolnay/rust-toolchain@v1
@@ -58,13 +49,8 @@ jobs:
             ~/.cargo/bin/cargo-afl
             ~/.local/share/afl.rs
           key: afl-build-${{ env.NIGHTLY }}-${{ hashFiles('Cargo.lock', 'fuzz/fuzz.sh') }}
-      # Each run continues from the previous run's corpus; fuzz/corpus.tar.gz only seeds an empty cache.
-      - uses: actions/cache/restore@v6
-        with:
-          path: fuzz-work/corpus
-          key: afl-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: afl-corpus-${{ matrix.target }}-
-      - run: bash fuzz/fuzz.sh setup
+      - if: steps.afl.outputs.cache-hit != 'true'
+        run: bash fuzz/fuzz.sh setup
       - if: steps.afl.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -72,14 +58,54 @@ jobs:
             ~/.cargo/bin/cargo-afl
             ~/.local/share/afl.rs
           key: afl-build-${{ env.NIGHTLY }}-${{ hashFiles('Cargo.lock', 'fuzz/fuzz.sh') }}
-      # Pushes and pull requests get a 60-second smoke run; the daily schedule fuzzes for 3 hours per target.
+
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ["tokenize", "capi", "lindera", "bundle"]
+    env:
+      FUZZ_WORK: ${{ github.workspace }}/fuzz-work
+      # The fast and ASan builds of the lindera target download the embedded dictionaries once.
+      LINDERA_BUILD_DICTIONARY_CACHE_DIR: ${{ github.workspace }}/fuzz-work/lindera-dicts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.NIGHTLY }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/bin/cargo-afl
+            ~/.local/share/afl.rs
+          key: afl-build-${{ env.NIGHTLY }}-${{ hashFiles('Cargo.lock', 'fuzz/fuzz.sh') }}
+      # Each run continues from the previous run's corpus; fuzz/corpus.tar.gz only seeds an empty cache.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            fuzz-work/corpus
+            fuzz-work/known
+          key: afl-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: afl-corpus-${{ matrix.target }}-
+      # Ensures system LLVM is installed on this runner when cached afl-clang-fast is present.
+      - run: bash fuzz/fuzz.sh setup
+      # Pushes and pull requests get a 60-second smoke run; the twice-weekly schedule fuzzes for 3 hours per target.
       - run: bash fuzz/fuzz.sh ${{ matrix.target }} ${{ inputs.seconds || 10800 }}
       # Saved even when the run fails, so that a finding does not throw away the progress.
       - name: Save the corpus
         if: always()
         uses: actions/cache/save@v6
         with:
-          path: fuzz-work/corpus
+          path: |
+            fuzz-work/corpus
+            fuzz-work/known
           key: afl-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v7
         if: failure()

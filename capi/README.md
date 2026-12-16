@@ -1,81 +1,45 @@
 # language-tokenizer-capi
 
-C bindings for [language-tokenizer](..).
+C bindings for [`language-tokenizer`](..).
 
 ## Installation
 
-You can get pre-built C bindings through [Releases](https://github.com/savannstm/marshal-rs/releases/latest).
+Download the archive for your platform (`language-tokenizer-<target>-std.tar.gz`) from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest), or install from the repository root with [cargo-c](https://github.com/lu-zero/cargo-c).
 
-To build it manually, you need [cargo-c](https://github.com/lu-zero/cargo-c).
-
-```bash
-cargo cinstall --release --prefix=/usr/local
+```sh
+cargo cinstall --release -p language-tokenizer-capi --prefix=/usr/local
 ```
 
-Installs the shared and static libraries, header and a pkg-config file.
+For builds that load Lindera dictionaries at runtime, configure the dictionary path before tokenizing that language for the first time. Enable those builds with `japanese-lindera`, `chinese-lindera` or `korean-lindera`, plus `lindera-bundle` to load ZIP dictionaries.
 
-See the installed header for all functions and their ownership requirements.
+```sh
+cargo cinstall --release -p language-tokenizer-capi --features japanese-lindera,lindera-bundle --prefix=/usr/local
+```
 
 ## Usage
 
-### Find a phrase and display the original text
+[`basic.c`](examples/basic.c) - Find stemmed matches and segment Japanese and Thai with the default build.
 
-With Snowball enabled, searching for `cat` also finds `cats`. Offsets count Unicode characters. This input is ASCII, so the offsets also work as byte indices here.
+From `capi/` with the installed library on the search path, compile and run the C17 application.
 
-```c
-#include <language_tokenizer.h>
-#include <stdio.h>
-
-int main(void) {
-    const char *text = "The cats are sleeping";
-    LtTokenList *words = NULL, *query = NULL;
-    LtMatchResult hit;
-    LtMatchMode mode = { LT_MATCH_MODE_KIND_EXACT, 0.0 };
-    bool ok = lt_tokenize(text, LT_NUL_TERMINATED, LT_ALGORITHM_ENGLISH, false, &words) &&
-              lt_tokenize("cat", LT_NUL_TERMINATED, LT_ALGORITHM_ENGLISH, false, &query) &&
-              lt_find_match(lt_tokens_data(words), lt_tokens_len(words),
-                            lt_tokens_data(query), lt_tokens_len(query),
-                            LT_ALGORITHM_ENGLISH, mode, false, &hit);
-    if (!ok) {
-        fprintf(stderr, "%s\n", lt_last_error_message());
-    } else if (hit.offset != LT_NO_MATCH) {
-        fwrite(text + hit.offset, 1, hit.len, stdout); // cats
-    }
-    lt_tokens_free(query);
-    lt_tokens_free(words);
-    return ok ? 0 : 1;
-}
+```sh
+cc -std=c17 examples/basic.c $(pkg-config --cflags --libs language_tokenizer) -o basic
+./basic
 ```
 
-### Segment Japanese text with a local dictionary
+See the [examples](examples/README.md) and [tests](tests/README.md) for commands and required inputs.
 
-Build with `--no-default-features --features snowball,japanese-lindera` for both examples.
-Configure the compiled dictionary before the first Japanese call.
+### Find matches in the original text
 
-```c
-#include <language_tokenizer.h>
-#include <stdio.h>
+`lt_tokenize` writes a token list through its output pointer. Pass the data and lengths of two lists to `lt_find_match`. On failure, read `lt_last_error_code()` and `lt_last_error_message()` before the next call.
 
-int main(void) {
-    bool applied = false;
-    if (!lt_set_dictionary_path(LT_ALGORITHM_JAPANESE, "/path/to/ipadic-neologd", &applied) ||
-        !applied) return 1;
+Read all hits from `lt_find_all_matches` with `lt_matches_data` and `lt_matches_len`. Offsets count Unicode code points. See [finding every match](examples/basic.c).
 
-    LtTokenList *tokens = NULL;
-    if (!lt_tokenize("日本語の文章です", LT_NUL_TERMINATED, LT_ALGORITHM_JAPANESE, false, &tokens))
-        return 1;
-    const LtToken *items = lt_tokens_data(tokens);
-    size_t count = lt_tokens_len(tokens);
-    for (size_t index = 0; index < count; ++index) {
-        fwrite(items[index].text, 1, items[index].text_len, stdout);
-        putchar('\n');
-    }
-    lt_tokens_free(tokens);
-    return 0;
-}
-```
+### Configure dictionaries
 
-See the [C test](tests/c_api.c) for more matching examples.
+Use `lt_set_dictionary_path` for a compiled directory or `lt_set_japanese_embedded_dictionary` for a bundled Japanese dictionary. Configure each language before its first use. See [runtime dictionaries](examples/runtime_dictionaries.c).
+
+The API is documented on its declarations in the `language_tokenizer/language_tokenizer.h` header.
 
 ## License
 
