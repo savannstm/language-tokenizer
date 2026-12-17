@@ -28,7 +28,6 @@ use serde::{
 ///
 /// Multiple `japanese-lindera-embed-*` features may be enabled at once - which one is actually *used* is a runtime
 /// choice, made via [`crate::set_japanese_embedded_dictionary`].
-#[cfg(feature = "japanese-lindera")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[repr(u8)]
@@ -216,10 +215,11 @@ impl fmt::Display for UnknownAlgorithm {
 impl std::error::Error for UnknownAlgorithm {}
 
 impl Algorithm {
-    /// Highest discriminant `TryFrom<i8>` accepts. Derived from `NAMES`, whose length is fixed per variant: adding a named variant fails to compile until the length is bumped, which moves this bound.
-
+    /// Highest discriminant `TryFrom<i8>` accepts. Derived from `NAMES`; the assertion below ties it to the last variant, which keeps the transmute in `TryFrom<i8>` sound.
     pub const LAST_DISCRIMINANT: i8 = Self::NAMES.len() as i8 - 2;
 }
+
+const _: () = assert!(Algorithm::Khmer as i8 == Algorithm::LAST_DISCRIMINANT);
 
 impl TryFrom<i8> for Algorithm {
     type Error = UnknownAlgorithm;
@@ -240,6 +240,8 @@ impl TryFrom<i8> for Algorithm {
 pub enum Error {
     NoTokenizer(Algorithm),
     NoDictionary(Algorithm, String),
+    /// A fuzzy [`MatchMode`] threshold that is not a finite number in `[0.0, 1.0]`.
+    InvalidThreshold(f64),
 }
 
 impl fmt::Display for Error {
@@ -255,6 +257,9 @@ impl fmt::Display for Error {
                 "No dictionary loaded for algorithm {algorithm:?}: {cause}. Set its dictionary path before \
                  tokenizing, or check that the path points at a valid dictionary."
             ),
+            Self::InvalidThreshold(threshold) => {
+                write!(f, "threshold must be a finite number in [0.0, 1.0], got {threshold}")
+            }
         }
     }
 }
@@ -272,7 +277,7 @@ impl std::error::Error for Error {}
 /// # Note
 ///
 /// The fuzzy score is the average similarity of the tokens. Each token must also be at least half similar to its
-/// counterpart (or reach the threshold, if that is lower).
+/// counterpart (or reach the threshold, if that is lower). Tokens over 256 characters only match if equal.
 ///
 /// Threshold should be in range of 0.0 and 1.0. Adjust threshold for your use case. Generally thresholds above 0.7-0.75 are fine, and generally you should use higher thresholds for smaller inputs.
 ///
@@ -282,6 +287,23 @@ pub enum MatchMode {
     Exact,
     Fuzzy { threshold: f64 },
     Both { threshold: f64 },
+}
+
+impl MatchMode {
+    /// Returns `self` if its threshold is a finite number in `[0.0, 1.0]`. The matching functions treat any other
+    /// threshold as matching nothing, so callers that take a mode from outside should check it first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidThreshold`] for a threshold that is `NaN`, infinite or outside `[0.0, 1.0]`.
+    pub fn validate(self) -> Result<Self, Error> {
+        match self {
+            Self::Fuzzy { threshold } | Self::Both { threshold } if !(0.0..=1.0).contains(&threshold) => {
+                Err(Error::InvalidThreshold(threshold))
+            }
+            _ => Ok(self),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

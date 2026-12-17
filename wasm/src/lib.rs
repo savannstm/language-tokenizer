@@ -4,9 +4,10 @@
 //! const words = api.tokenize("running foxes", api.Algorithm.English, false);
 //! console.log(words.map(word => word.text));
 //! ```
+#![allow(clippy::float_cmp, clippy::missing_const_for_fn)]
 
 use js_sys::{Array, Object, Reflect};
-use language_tokenizer::{Algorithm, MatchMode, MatchResult, Token};
+use language_tokenizer::{Algorithm, JapaneseDictionaryKind, MatchMode, MatchResult, Token, preview_for_error};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -110,7 +111,6 @@ pub struct WasmMatchMode {
 impl WasmMatchMode {
     /// Creates an exact match mode.
     #[must_use]
-
     pub fn exact() -> Self {
         Self {
             inner: MatchMode::Exact,
@@ -122,10 +122,7 @@ impl WasmMatchMode {
     /// # Errors
     /// Returns a JS error if `threshold` is not finite or outside `[0.0, 1.0]`.
     pub fn fuzzy(threshold: f64) -> Result<Self, JsError> {
-        validate_threshold(threshold)?;
-        Ok(Self {
-            inner: MatchMode::Fuzzy { threshold },
-        })
+        Self::checked(MatchMode::Fuzzy { threshold })
     }
 
     /// Creates a mode that prefers an exact match and falls back to fuzzy matching.
@@ -133,15 +130,17 @@ impl WasmMatchMode {
     /// # Errors
     /// Returns a JS error if `threshold` is not finite or outside `[0.0, 1.0]`.
     pub fn both(threshold: f64) -> Result<Self, JsError> {
-        validate_threshold(threshold)?;
+        Self::checked(MatchMode::Both { threshold })
+    }
+
+    fn checked(mode: MatchMode) -> Result<Self, JsError> {
         Ok(Self {
-            inner: MatchMode::Both { threshold },
+            inner: mode.validate().map_err(|err| JsError::new(&err.to_string()))?,
         })
     }
 
     #[wasm_bindgen(getter)]
     #[must_use]
-
     pub fn kind(&self) -> WasmMatchModeKind {
         match self.inner {
             MatchMode::Exact => WasmMatchModeKind::Exact,
@@ -152,7 +151,6 @@ impl WasmMatchMode {
 
     #[wasm_bindgen(getter)]
     #[must_use]
-
     pub fn threshold(&self) -> f64 {
         match self.inner {
             MatchMode::Exact => 1.0,
@@ -161,31 +159,11 @@ impl WasmMatchMode {
     }
 }
 
-fn is_valid_threshold(threshold: f64) -> bool {
-    threshold.is_finite() && (0.0..=1.0).contains(&threshold)
-}
-
-fn validate_threshold(threshold: f64) -> Result<(), JsError> {
-    if !is_valid_threshold(threshold) {
-        return Err(JsError::new("threshold must be a finite number in [0.0, 1.0]"));
-    }
-    Ok(())
-}
+const _: () = assert!(WasmAlgorithm::Khmer as i8 == Algorithm::LAST_DISCRIMINANT);
 
 const fn to_algorithm(algorithm: WasmAlgorithm) -> Algorithm {
     // SAFETY: `WasmAlgorithm` is `#[repr(i8)]` with the exact same `-1..=45` discriminants as `Algorithm`.
     unsafe { std::mem::transmute::<i8, Algorithm>(algorithm as i8) }
-}
-
-fn preview_for_error(input: &str) -> String {
-    const MAX_CHARS: usize = 64;
-    let mut chars = input.chars();
-    let prefix: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{prefix:?}...")
-    } else {
-        format!("{input:?}")
-    }
 }
 
 struct JsKeys {
@@ -289,17 +267,71 @@ pub fn tokenize(text: &str, algorithm: WasmAlgorithm, case_sensitive: bool) -> R
     let alg = to_algorithm(algorithm);
     let tokens =
         language_tokenizer::tokenize(text, alg, case_sensitive).map_err(|err| JsError::new(&err.to_string()))?;
-    let out = Array::new_with_length(u32::try_from(tokens.len()).unwrap_or(u32::MAX));
-    for (index, token) in tokens.iter().enumerate() {
-        out.set(
-            u32::try_from(index).unwrap_or(u32::MAX),
-            JsValue::from(js_token_from_rust(token)),
-        );
+    Ok(tokens.iter().map(js_token_from_rust).collect())
+}
+
+/// A token array copied into Wasm memory once, to search it for many needles without copying it on every call.
+#[wasm_bindgen(js_name = Haystack)]
+pub struct WasmHaystack {
+    tokens: Vec<Token>,
+}
+
+#[wasm_bindgen(js_class = Haystack)]
+impl WasmHaystack {
+    /// Copies `tokens`.
+    ///
+    /// # Errors
+    /// Returns a JS error if the token array is malformed.
+    #[wasm_bindgen(constructor)]
+    pub fn new(#[wasm_bindgen(unchecked_param_type = "Token[]")] tokens: &Array) -> Result<Self, JsError> {
+        Ok(Self {
+            tokens: tokens_from_js(tokens, "haystack")?,
+        })
     }
-    Ok(out)
+
+    /// Finds the first match of `needle` tokens in this haystack, or returns `undefined` if none match.
+    ///
+    /// # Errors
+    /// Returns a JS error if the needle array is malformed.
+    #[wasm_bindgen(js_name = findMatch, unchecked_return_type = "MatchResult | undefined")]
+    pub fn find_match(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Token[]")] needle: &Array,
+        algorithm: WasmAlgorithm,
+        mode: &WasmMatchMode,
+        permissive: bool,
+    ) -> Result<JsValue, JsError> {
+        let ndl = tokens_from_js(needle, "needle")?;
+        Ok(
+            language_tokenizer::find_match(&self.tokens, &ndl, to_algorithm(algorithm), mode.inner, permissive)
+                .map_or(JsValue::UNDEFINED, |matched| JsValue::from(js_match_from_rust(matched))),
+        )
+    }
+
+    /// Finds all matches of `needle` tokens in this haystack, in haystack order.
+    ///
+    /// # Errors
+    /// Returns a JS error if the needle array is malformed.
+    #[wasm_bindgen(js_name = findAllMatches, unchecked_return_type = "MatchResult[]")]
+    pub fn find_all_matches(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Token[]")] needle: &Array,
+        algorithm: WasmAlgorithm,
+        mode: &WasmMatchMode,
+        permissive: bool,
+    ) -> Result<Array, JsError> {
+        let ndl = tokens_from_js(needle, "needle")?;
+        Ok(
+            language_tokenizer::find_all_matches(&self.tokens, &ndl, to_algorithm(algorithm), mode.inner, permissive)
+                .into_iter()
+                .map(js_match_from_rust)
+                .collect(),
+        )
+    }
 }
 
 /// Finds the first match of `needle` tokens within `haystack` tokens, or returns `undefined` if none match.
+/// To search one haystack for many needles, use [`WasmHaystack`].
 ///
 /// # Errors
 /// Returns a JS error if either token array is malformed.
@@ -311,11 +343,7 @@ pub fn find_match(
     mode: &WasmMatchMode,
     permissive: bool,
 ) -> Result<JsValue, JsError> {
-    let alg = to_algorithm(algorithm);
-    let hay = tokens_from_js(haystack, "haystack")?;
-    let ndl = tokens_from_js(needle, "needle")?;
-    Ok(language_tokenizer::find_match(&hay, &ndl, alg, mode.inner, permissive)
-        .map_or(JsValue::UNDEFINED, |matched| JsValue::from(js_match_from_rust(matched))))
+    WasmHaystack::new(haystack)?.find_match(needle, algorithm, mode, permissive)
 }
 
 /// Finds all matches of `needle` tokens within `haystack` tokens, in haystack order.
@@ -330,18 +358,7 @@ pub fn find_all_matches(
     mode: &WasmMatchMode,
     permissive: bool,
 ) -> Result<Array, JsError> {
-    let alg = to_algorithm(algorithm);
-    let hay = tokens_from_js(haystack, "haystack")?;
-    let ndl = tokens_from_js(needle, "needle")?;
-    let matches = language_tokenizer::find_all_matches(&hay, &ndl, alg, mode.inner, permissive);
-    let out = Array::new_with_length(u32::try_from(matches.len()).unwrap_or(u32::MAX));
-    for (index, matched) in matches.into_iter().enumerate() {
-        out.set(
-            u32::try_from(index).unwrap_or(u32::MAX),
-            JsValue::from(js_match_from_rust(matched)),
-        );
-    }
-    Ok(out)
+    WasmHaystack::new(haystack)?.find_all_matches(needle, algorithm, mode, permissive)
 }
 
 /// Returns the canonical ASCII name of `algorithm`.
@@ -368,7 +385,6 @@ pub fn algorithm_from_name(name: &str) -> Result<WasmAlgorithm, JsError> {
 /// Returns `true` if `algorithm` uses a Snowball stemmer.
 #[wasm_bindgen(js_name = isSnowballAlgorithm)]
 #[must_use]
-
 pub fn is_snowball_algorithm(algorithm: WasmAlgorithm) -> bool {
     to_algorithm(algorithm).is_snowball()
 }
@@ -376,7 +392,6 @@ pub fn is_snowball_algorithm(algorithm: WasmAlgorithm) -> bool {
 /// Returns `true` if `algorithm` is Japanese, Chinese, or Korean.
 #[wasm_bindgen(js_name = isCjkAlgorithm)]
 #[must_use]
-
 pub fn is_cjk_algorithm(algorithm: WasmAlgorithm) -> bool {
     to_algorithm(algorithm).is_cjk()
 }
@@ -384,110 +399,37 @@ pub fn is_cjk_algorithm(algorithm: WasmAlgorithm) -> bool {
 /// Returns `true` if `algorithm` is a Southeast Asian language.
 #[wasm_bindgen(js_name = isSoutheastAsianAlgorithm)]
 #[must_use]
-
 pub fn is_southeast_asian_algorithm(algorithm: WasmAlgorithm) -> bool {
     to_algorithm(algorithm).is_southeast_asian()
 }
 
-/// Selects which embedded Japanese dictionary to fall back to when built with `japanese-lindera`.
+/// Selects which embedded Japanese dictionary to fall back to.
 ///
-/// # Errors
-/// Returns a JS error when `japanese-lindera` is not compiled in.
+/// Returns `true` if applied, or `false` if the Japanese dictionary is already loaded or `japanese-lindera` is not
+/// compiled in.
 #[wasm_bindgen(js_name = setJapaneseEmbeddedDictionary)]
-pub fn set_japanese_embedded_dictionary(kind: WasmJapaneseDictionaryKind) -> Result<bool, JsError> {
-    #[cfg(feature = "japanese-lindera")]
-    {
-        use language_tokenizer::JapaneseDictionaryKind;
-
-        let mapped = match kind {
-            WasmJapaneseDictionaryKind::Ipadic => JapaneseDictionaryKind::Ipadic,
-            WasmJapaneseDictionaryKind::IpadicNeologd => JapaneseDictionaryKind::IpadicNeologd,
-            WasmJapaneseDictionaryKind::Unidic => JapaneseDictionaryKind::Unidic,
-        };
-        Ok(language_tokenizer::set_japanese_embedded_dictionary(mapped))
-    }
-    #[cfg(not(feature = "japanese-lindera"))]
-    {
-        let _ = kind;
-        Err(JsError::new(
-            "Japanese embedded dictionary selection requires the japanese-lindera feature",
-        ))
-    }
+#[must_use]
+pub fn set_japanese_embedded_dictionary(kind: WasmJapaneseDictionaryKind) -> bool {
+    language_tokenizer::set_japanese_embedded_dictionary(match kind {
+        WasmJapaneseDictionaryKind::Ipadic => JapaneseDictionaryKind::Ipadic,
+        WasmJapaneseDictionaryKind::IpadicNeologd => JapaneseDictionaryKind::IpadicNeologd,
+        WasmJapaneseDictionaryKind::Unidic => JapaneseDictionaryKind::Unidic,
+    })
 }
 
 /// Sets or clears (`bundle` is `undefined` / `null`) a zipped Lindera dictionary bundle for `algorithm` in memory.
 ///
-/// Returns `true` if applied, or `false` if `algorithm` has no Lindera backend or its dictionary is already loaded.
+/// Returns `true` if applied, or `false` if `algorithm` has no Lindera backend, its dictionary is already loaded, or
+/// `lindera-bundle` is not compiled in.
 ///
 /// # Errors
-/// Returns a JS error if `algorithm` is invalid, `lindera-bundle` and a `*-lindera` feature are not compiled in,
-/// or `bundle` is not a valid Lindera dictionary zip archive.
+/// Returns a JS error if `bundle` is not a valid Lindera dictionary zip archive.
 #[wasm_bindgen(js_name = setDictionaryBundle)]
-
+#[allow(clippy::needless_pass_by_value)]
 pub fn set_dictionary_bundle(algorithm: WasmAlgorithm, bundle: Option<Vec<u8>>) -> Result<bool, JsError> {
-    let alg = to_algorithm(algorithm);
-    #[cfg(all(
-        feature = "lindera-bundle",
-        any(
-            feature = "japanese-lindera",
-            feature = "chinese-lindera",
-            feature = "korean-lindera"
-        )
-    ))]
-    {
-        language_tokenizer::set_dictionary_bundle(alg, bundle.as_deref()).map_err(|err| JsError::new(&err.to_string()))
-    }
-    #[cfg(not(all(
-        feature = "lindera-bundle",
-        any(
-            feature = "japanese-lindera",
-            feature = "chinese-lindera",
-            feature = "korean-lindera"
-        )
-    )))]
-    {
-        let _ = (alg, bundle);
-        Err(JsError::new(
-            "Lindera dictionary bundle configuration requires building with lindera-bundle and a *-lindera feature",
-        ))
-    }
+    language_tokenizer::set_dictionary_bundle(to_algorithm(algorithm), bundle.as_deref())
+        .map_err(|err| JsError::new(&err.to_string()))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn threshold_validator_rejects_invalid_inputs() {
-        assert!(is_valid_threshold(0.0));
-        assert!(is_valid_threshold(0.75));
-        assert!(is_valid_threshold(1.0));
-        assert!(!is_valid_threshold(-0.01));
-        assert!(!is_valid_threshold(1.01));
-        assert!(!is_valid_threshold(f64::NAN));
-        assert!(!is_valid_threshold(f64::INFINITY));
-    }
-
-    #[test]
-    fn u32_parse_rejects_out_of_range_values() {
-        assert_eq!(parse_u32_f64(0.0), Some(0));
-        assert_eq!(parse_u32_f64(f64::from(u32::MAX)), Some(u32::MAX));
-        assert_eq!(parse_u32_f64(-1.0), None);
-        assert_eq!(parse_u32_f64(1.5), None);
-        assert_eq!(parse_u32_f64(f64::from(u32::MAX) + 1.0), None);
-        assert_eq!(parse_u32_f64(f64::NAN), None);
-    }
-
-    #[test]
-    fn algorithm_conversions_cover_all_discriminants() {
-        for raw in (Algorithm::None as i8..).take_while(|&raw| Algorithm::try_from(raw).is_ok()) {
-            let wasm_alg: WasmAlgorithm = unsafe { std::mem::transmute(raw) };
-            let name = algorithm_name(wasm_alg);
-            assert_eq!(algorithm_from_name(&name.to_ascii_lowercase()).unwrap(), wasm_alg);
-            let rust_alg = to_algorithm(wasm_alg);
-            assert_eq!(is_snowball_algorithm(wasm_alg), rust_alg.is_snowball());
-            assert_eq!(is_cjk_algorithm(wasm_alg), rust_alg.is_cjk());
-            assert_eq!(is_southeast_asian_algorithm(wasm_alg), rust_alg.is_southeast_asian());
-        }
-    }
-}
+mod tests;

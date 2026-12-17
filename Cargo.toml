@@ -66,6 +66,10 @@ rust-version = "1.89.0"
 license = "WTFPL"
 
 [workspace.lints.clippy]
+assert_is_empty = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }

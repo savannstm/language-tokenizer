@@ -108,6 +108,9 @@ fn capitals_cover(haystack: &str, needle: &str) -> bool {
 /// can't average away a wholly different word.
 const MIN_TOKEN_SCORE: f64 = 0.5;
 
+/// Longer tokens only match if equal, since the time to compare them grows with the square of their length.
+const MAX_FUZZY_CHARS: usize = 256;
+
 /// One search of `needle` in `haystack`. `needle` is non-empty and not longer than `haystack`.
 struct Matcher<'a> {
     haystack: &'a [Token],
@@ -117,6 +120,8 @@ struct Matcher<'a> {
     lowercased: Option<(Vec<OnceCell<String>>, Vec<String>)>,
     /// Reusable DP row buffer for Levenshtein similarity.
     lev_row: Cell<Vec<usize>>,
+    /// Reusable buffer for the shorter token's chars, so the DP loop doesn't decode UTF-8 per row.
+    lev_chars: Cell<Vec<char>>,
 }
 
 impl<'a> Matcher<'a> {
@@ -136,6 +141,7 @@ impl<'a> Matcher<'a> {
                 )
             }),
             lev_row: Cell::new(Vec::new()),
+            lev_chars: Cell::new(Vec::new()),
         })
     }
 
@@ -187,6 +193,7 @@ impl<'a> Matcher<'a> {
         })
     }
 
+    #[allow(clippy::cast_precision_loss)]
     fn token_similarity(&self, a: &str, b: &str, floor: f64) -> Option<f64> {
         if a == b {
             return Some(1.0);
@@ -198,6 +205,10 @@ impl<'a> Matcher<'a> {
         } else {
             (b, a, len_b, len_a)
         };
+
+        if long_len > MAX_FUZZY_CHARS {
+            return None;
+        }
 
         // Levenshtein distance is at least `long_len - short_len`; bail out before DP when even that fails `floor`.
         let max_similarity = 1.0 - ((long_len - short_len) as f64) / (long_len as f64);
@@ -211,11 +222,14 @@ impl<'a> Matcher<'a> {
         let mut row = self.lev_row.take();
         row.clear();
         row.extend(0..=short_len);
+        let mut chars = self.lev_chars.take();
+        chars.clear();
+        chars.extend(short.chars());
 
         for (i, cl) in long.chars().enumerate() {
             let mut prev = i;
             row[0] = i + 1;
-            for (j, cs) in short.chars().enumerate() {
+            for (j, &cs) in chars.iter().enumerate() {
                 let cur = row[j + 1];
                 row[j + 1] = if cl == cs { prev } else { prev.min(cur).min(row[j]) + 1 };
                 prev = cur;
@@ -224,11 +238,13 @@ impl<'a> Matcher<'a> {
 
         let dist = row[short_len];
         self.lev_row.set(row);
+        self.lev_chars.set(chars);
 
         let similarity = 1.0 - (dist as f64) / (long_len as f64);
         (similarity >= floor).then_some(similarity)
     }
 
+    #[allow(clippy::cast_precision_loss)]
     fn fuzzy(&self, position: usize, threshold: f64) -> Option<MatchResult> {
         // Nothing can match outside of the range, and `NaN` fails the check too.
         if !(0.0..=1.0).contains(&threshold) {
@@ -368,14 +384,4 @@ pub fn find_all_matches(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::lowercase;
-    use crate::types::Algorithm;
-
-    #[test]
-    fn armenian_ech_before_yiwn_lowercases_to_ev() {
-        assert_eq!(lowercase("Եւ", Algorithm::Armenian), "եվ");
-        assert_eq!(lowercase("ե", Algorithm::Armenian), "ե");
-        assert_eq!(lowercase("և", Algorithm::Armenian), "եվ");
-    }
-}
+mod tests;

@@ -33,7 +33,7 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 
 `lt_tokenize` writes a token list through its output pointer. Pass the data and lengths of two lists to `lt_find_match`. On failure, read `lt_last_error_code()` and `lt_last_error_message()` before the next call.
 
-Read all hits from `lt_find_all_matches` with `lt_matches_data` and `lt_matches_len`. Offsets count Unicode code points. See [finding every match](examples/basic.c).
+Read all hits from `lt_find_all_matches` with `lt_matches_data` and `lt_matches_len`. Offsets count Unicode code points. See [finding every match](examples/basic.c). To search one text for many needles, pass its `LtTokenList` to `lt_find_match_in` or `lt_find_all_matches_in`, which skip copying the haystack on every call.
 
 ### Configure dictionaries
 

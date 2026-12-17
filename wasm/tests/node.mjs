@@ -34,8 +34,8 @@ assert.throws(
     () => findMatch(new Array(100_000_000), [{ text: "a", start: 0, len: 1 }], Algorithm.English, MatchMode.exact(), false),
     /haystack\[0\]/,
 );
-assert.throws(() => setJapaneseEmbeddedDictionary(JapaneseDictionaryKind.Ipadic), /japanese-lindera/);
-assert.throws(() => setDictionaryBundle(Algorithm.Japanese, undefined), /lindera-bundle/);
+assert.equal(setJapaneseEmbeddedDictionary(JapaneseDictionaryKind.Ipadic), false);
+assert.equal(setDictionaryBundle(Algorithm.Japanese, undefined), false);
 
 const haystackText = "Running runners ran swiftly across beautiful gardens.";
 const needleText = "ran swift";

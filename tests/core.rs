@@ -309,3 +309,34 @@ mod serde_roundtrips {
         }
     }
 }
+
+#[test]
+fn fuzzy_matching_skips_overlong_tokens() {
+    let token = |len: usize| Token {
+        text: "a".repeat(len),
+        start: 0,
+        len: len as u32,
+    };
+    let mode = MatchMode::Fuzzy { threshold: 0.9 };
+    let matches = |a, b| find_match(&[token(a)], &[token(b)], Algorithm::English, mode, false).is_some();
+
+    assert!(matches(256, 255));
+    assert!(!matches(257, 256));
+    assert!(matches(257, 257));
+}
+
+#[test]
+fn match_mode_validate_rejects_bad_thresholds() {
+    assert!(MatchMode::Exact.validate().is_ok());
+    for threshold in [0.0, 0.75, 1.0] {
+        assert!(MatchMode::Fuzzy { threshold }.validate().is_ok());
+        assert!(MatchMode::Both { threshold }.validate().is_ok());
+    }
+    for threshold in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            MatchMode::Fuzzy { threshold }.validate(),
+            Err(Error::InvalidThreshold(_))
+        ));
+        assert!(MatchMode::Both { threshold }.validate().is_err());
+    }
+}

@@ -318,3 +318,13 @@ fn thai_is_segmented_at_dictionary_words() {
         ],
     );
 }
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn words_ending_in_a_combining_mark_are_kept() {
+    assert_tokens(
+        "x किताबें q\u{303} y",
+        Algorithm::Thai,
+        &[("x", 0, 1), ("किताबें", 2, 7), ("q\u{303}", 10, 2), ("y", 13, 1)],
+    );
+}

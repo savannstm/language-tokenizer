@@ -1,5 +1,4 @@
 use language_tokenizer::{Algorithm, Error, MatchMode, MatchResult, Token, find_all_matches, find_match, tokenize};
-use std::path::Path;
 
 struct Rng(u64);
 
@@ -366,49 +365,21 @@ fn snowball_data_wordlists_never_panic_and_keep_valid_spans() {
     let Some(data_dir) = std::env::var_os("LT_SNOWBALL_DATA_DIR") else {
         return;
     };
-    let root = Path::new(&data_dir);
+    let root = std::path::Path::new(&data_dir);
 
-    let algorithms = [
-        ("arabic", Algorithm::Arabic),
-        ("armenian", Algorithm::Armenian),
-        ("basque", Algorithm::Basque),
-        ("catalan", Algorithm::Catalan),
-        ("czech", Algorithm::Czech),
-        ("danish", Algorithm::Danish),
-        ("dutch", Algorithm::Dutch),
-        ("dutch_porter", Algorithm::DutchPorter),
-        ("earlymodernenglish", Algorithm::EarlyModernEnglish),
-        ("english", Algorithm::English),
-        ("esperanto", Algorithm::Esperanto),
-        ("estonian", Algorithm::Estonian),
-        ("finnish", Algorithm::Finnish),
-        ("french", Algorithm::French),
-        ("german", Algorithm::German),
-        ("greek", Algorithm::Greek),
-        ("hindi", Algorithm::Hindi),
-        ("hungarian", Algorithm::Hungarian),
-        ("indonesian", Algorithm::Indonesian),
-        ("irish", Algorithm::Irish),
-        ("italian", Algorithm::Italian),
-        ("lithuanian", Algorithm::Lithuanian),
-        ("lovins", Algorithm::Lovins),
-        ("nepali", Algorithm::Nepali),
-        ("norwegian", Algorithm::Norwegian),
-        ("persian", Algorithm::Persian),
-        ("polish", Algorithm::Polish),
-        ("porter", Algorithm::Porter),
-        ("portuguese", Algorithm::Portuguese),
-        ("romanian", Algorithm::Romanian),
-        ("russian", Algorithm::Russian),
-        ("serbian", Algorithm::Serbian),
-        ("sesotho", Algorithm::Sesotho),
-        ("spanish", Algorithm::Spanish),
-        ("swedish", Algorithm::Swedish),
-        ("tamil", Algorithm::Tamil),
-        ("turkish", Algorithm::Turkish),
-        ("ukrainian", Algorithm::Ukrainian),
-        ("yiddish", Algorithm::Yiddish),
-    ];
+    // Snowball's data directories name algorithms like `Algorithm::name()`, in lowercase and with `dutch_porter`.
+    let algorithms = (0..=Algorithm::Yiddish as i8).map(|raw| {
+        let algorithm = Algorithm::try_from(raw).unwrap();
+        let name = algorithm.name().to_ascii_lowercase();
+        (
+            if algorithm == Algorithm::DutchPorter {
+                "dutch_porter".to_owned()
+            } else {
+                name
+            },
+            algorithm,
+        )
+    });
 
     let max_words = std::env::var("LT_SNOWBALL_MAX_WORDS")
         .ok()
@@ -416,9 +387,20 @@ fn snowball_data_wordlists_never_panic_and_keep_valid_spans() {
         .unwrap_or(50_000);
 
     for (dir_name, algorithm) in algorithms {
-        let voc_path = root.join(dir_name).join("voc.txt");
+        let voc_path = root.join(&dir_name).join("voc.txt");
         let content = std::fs::read_to_string(&voc_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", voc_path.display()));
+
+        let check_batch = |batch: &str| {
+            let tokens = tokenize(batch, algorithm, false).unwrap();
+            let char_count = batch.chars().count();
+            let mut prev = 0;
+            for token in &tokens {
+                assert!(!token.text.is_empty() && token.len > 0);
+                assert!(token.start >= prev && token.start as usize + token.len as usize <= char_count);
+                prev = token.start;
+            }
+        };
 
         let mut batch = String::new();
         for (idx, word) in content.lines().enumerate() {
@@ -442,29 +424,12 @@ fn snowball_data_wordlists_never_panic_and_keep_valid_spans() {
             }
             batch.push_str(word);
             if idx % 200 == 199 {
-                let tokens = tokenize(&batch, algorithm, false).unwrap();
-                let char_count = batch.chars().count();
-                let mut prev = 0;
-                for token in &tokens {
-                    assert!(!token.text.is_empty() && token.len > 0);
-                    assert!(token.start >= prev && token.start as usize + token.len as usize <= char_count);
-                    prev = token.start;
-                }
+                check_batch(&batch);
                 batch.clear();
             }
         }
         if !batch.is_empty() {
-            let tokens = tokenize(&batch, algorithm, false).unwrap();
-            let char_count = batch.chars().count();
-            let mut prev = 0;
-            for token in &tokens {
-                assert!(!token.text.is_empty() && token.len > 0);
-                assert!(token.start >= prev && token.start as usize + token.len as usize <= char_count);
-                prev = token.start;
-            }
+            check_batch(&batch);
         }
     }
 }
-
-#[cfg(not(feature = "snowball"))]
-fn _unused_path_anchor(_: &Path) {}

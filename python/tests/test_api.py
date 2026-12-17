@@ -17,6 +17,7 @@ class ApiTests(unittest.TestCase):
         for algorithm in lt.Algorithm:
             self.assertEqual(lt.Algorithm.from_name(str(algorithm).lower()), algorithm)
             self.assertEqual(lt.Algorithm(int(algorithm)), algorithm)
+            self.assertEqual(algorithm.name.replace("_", "").lower(), algorithm.canonical_name.lower())
             self.assertEqual(sum((algorithm.is_snowball(), algorithm.is_cjk(),
                                   algorithm.is_southeast_asian())), algorithm != lt.Algorithm.NONE)
         self.assertIsNone(lt.Algorithm.from_name("unknown"))
@@ -45,6 +46,14 @@ class ApiTests(unittest.TestCase):
             lt.tokenize("x", lt.Algorithm.NONE, False)
         self.assertEqual(caught.exception.algorithm, lt.Algorithm.NONE)
         self.assertTrue(lt.tokenize("ภาษาไทย", lt.Algorithm.THAI, False))
+
+    def test_haystack_answers_like_a_token_list(self):
+        hay = [lt.Token("cat", 2, 3), lt.Token("cats", 7, 4), lt.Token("cat", 12, 3)]
+        held = lt.Haystack(hay)
+        args = (lt.Algorithm.ENGLISH, lt.MatchMode.exact(), False)
+        for needle in ([lt.Token("cat", 0, 3)], [lt.Token("dog", 0, 3)]):
+            self.assertEqual(lt.find_match(held, needle, *args), lt.find_match(hay, needle, *args))
+            self.assertEqual(lt.find_all_matches(held, needle, *args), lt.find_all_matches(hay, needle, *args))
 
     def test_matching(self):
         hay = [lt.Token("cat", 2, 3), lt.Token("cats", 7, 4), lt.Token("cat", 12, 3)]

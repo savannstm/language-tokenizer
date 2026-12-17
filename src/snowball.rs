@@ -16,10 +16,10 @@
 #[cfg(not(system_snowball))]
 use std::alloc::{Layout, handle_alloc_error};
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::c_int;
 #[cfg(system_snowball)]
-use std::ffi::{CStr, c_char};
+use std::ffi::{CString, c_char};
 use std::ptr::NonNull;
 use std::slice;
 
@@ -31,6 +31,10 @@ use crate::types::{Algorithm, Error, Token};
 use crate::{char_offsets, normalize_punctuation};
 
 const SNOWBALL_COUNT: usize = 39;
+
+/// Snowball algorithm names, in the order of `Algorithm`, shared with `build.rs`.
+#[cfg(any(system_snowball, test))]
+pub const NAMES: [&str; SNOWBALL_COUNT] = include!("snowball_names.in");
 
 const _: () = {
     assert!(Algorithm::Arabic as i8 == 0);
@@ -57,6 +61,7 @@ mod backend {
         ) -> bool;
     }
 
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new(_slot: usize, index: c_int) -> Option<NonNull<Handle>> {
         // SAFETY: `index` is in `0..SNOWBALL_COUNT`, matching `MODULES` in `snowball_shim.c`.
         let ptr = unsafe { lt_snowball_new(index) };
@@ -101,50 +106,7 @@ mod backend {
 
 #[cfg(system_snowball)]
 mod backend {
-    use super::{CStr, NonNull, SNOWBALL_COUNT, c_char, c_int, slice};
-
-    // Must stay in exact lockstep with `Algorithm` (`0..39`) and `build.rs`.
-    const ALGORITHM_NAMES: [&CStr; SNOWBALL_COUNT] = [
-        c"arabic",
-        c"armenian",
-        c"basque",
-        c"catalan",
-        c"czech",
-        c"danish",
-        c"dutch",
-        c"dutch_porter",
-        c"earlymodernenglish",
-        c"english",
-        c"esperanto",
-        c"estonian",
-        c"finnish",
-        c"french",
-        c"german",
-        c"greek",
-        c"hindi",
-        c"hungarian",
-        c"indonesian",
-        c"irish",
-        c"italian",
-        c"lithuanian",
-        c"lovins",
-        c"nepali",
-        c"norwegian",
-        c"persian",
-        c"polish",
-        c"porter",
-        c"portuguese",
-        c"romanian",
-        c"russian",
-        c"serbian",
-        c"sesotho",
-        c"spanish",
-        c"swedish",
-        c"tamil",
-        c"turkish",
-        c"ukrainian",
-        c"yiddish",
-    ];
+    use super::{CString, NAMES, NonNull, c_char, c_int, slice};
 
     #[repr(C)]
     pub struct Handle([u8; 0]);
@@ -157,8 +119,9 @@ mod backend {
     }
 
     pub fn new(slot: usize, _index: c_int) -> Option<NonNull<Handle>> {
-        // SAFETY: `slot < SNOWBALL_COUNT` and both pointers refer to static NUL-terminated ASCII C strings.
-        NonNull::new(unsafe { sb_stemmer_new(ALGORITHM_NAMES[slot].as_ptr(), c"UTF_8".as_ptr()) })
+        let name = CString::new(NAMES[slot]).expect("names have no NUL");
+        // SAFETY: `slot < SNOWBALL_COUNT` and both pointers refer to NUL-terminated ASCII C strings.
+        NonNull::new(unsafe { sb_stemmer_new(name.as_ptr(), c"UTF_8".as_ptr()) })
     }
 
     /// # Safety
@@ -190,20 +153,13 @@ mod backend {
     }
 }
 
-#[derive(Clone, Copy)]
-enum CacheEntry {
-    Empty,
-    Unavailable,
-    Live(NonNull<backend::Handle>),
-}
-
-struct StemmerCache([Cell<CacheEntry>; SNOWBALL_COUNT]);
+struct StemmerCache([Option<NonNull<backend::Handle>>; SNOWBALL_COUNT]);
 
 impl Drop for StemmerCache {
     fn drop(&mut self) {
-        for (index, slot) in (0..).zip(&mut self.0) {
-            if let CacheEntry::Live(handle) = *slot.get_mut() {
-                // SAFETY: Every `Live` slot owns a handle created for `index`, freed once at thread exit.
+        for (index, slot) in (0..).zip(self.0) {
+            if let Some(handle) = slot {
+                // SAFETY: Every handle was created for `index`, and is freed once, at thread exit.
                 unsafe { backend::delete(index, handle) };
             }
         }
@@ -211,80 +167,20 @@ impl Drop for StemmerCache {
 }
 
 thread_local! {
-    static CACHE: StemmerCache = const { StemmerCache([const { Cell::new(CacheEntry::Empty) }; SNOWBALL_COUNT]) };
+    static CACHE: RefCell<StemmerCache> = const { RefCell::new(StemmerCache([None; SNOWBALL_COUNT])) };
 }
 
-pub struct Stemmer {
+/// This thread's stemmer for one algorithm, borrowed from [`CACHE`].
+struct Stemmer {
     env: NonNull<backend::Handle>,
-    slot: usize,
     index: c_int,
 }
 
 impl Stemmer {
-    pub fn checkout(algorithm: Algorithm) -> Option<Self> {
-        debug_assert!(algorithm.is_snowball());
-        let raw = algorithm as i8;
-        let index = c_int::from(raw);
-        // SAFETY: Callers only pass Snowball algorithms, whose discriminants span `0..SNOWBALL_COUNT`.
-        let slot = unsafe { usize::try_from(raw).unwrap_unchecked() };
-
-        let cached = CACHE.with(|cache| {
-            // SAFETY: `slot < SNOWBALL_COUNT` by the `Algorithm` discriminant layout asserted above.
-            unsafe { cache.0.get_unchecked(slot) }.replace(CacheEntry::Empty)
-        });
-
-        let env = match cached {
-            CacheEntry::Live(ptr) => ptr,
-            CacheEntry::Unavailable => {
-                CACHE.with(|cache| {
-                    // SAFETY: `slot < SNOWBALL_COUNT`.
-                    unsafe { cache.0.get_unchecked(slot) }.set(CacheEntry::Unavailable);
-                });
-                return None;
-            }
-            CacheEntry::Empty => {
-                if let Some(ptr) = backend::new(slot, index) {
-                    ptr
-                } else {
-                    CACHE.with(|cache| {
-                        // SAFETY: `slot < SNOWBALL_COUNT`.
-                        unsafe { cache.0.get_unchecked(slot) }.set(CacheEntry::Unavailable);
-                    });
-                    return None;
-                }
-            }
-        };
-
-        Some(Self { env, slot, index })
-    }
-
     /// `None` if the stemmer failed, which leaves the word as it is.
-    pub fn stem(&mut self, word: &str) -> Option<&str> {
-        // SAFETY: `self.env` is exclusively borrowed via `&mut self` for this `self.index`.
+    fn stem(&mut self, word: &str) -> Option<&str> {
+        // SAFETY: `self.env` was created for `self.index`, and `CACHE` stays mutably borrowed while `self` lives.
         unsafe { backend::stem(self.index, self.env, word) }
-    }
-}
-
-impl Drop for Stemmer {
-    fn drop(&mut self) {
-        let env = self.env;
-        let returned = CACHE
-            .try_with(|cache| {
-                // SAFETY: `self.slot < SNOWBALL_COUNT` was established in `checkout`.
-                let cell = unsafe { cache.0.get_unchecked(self.slot) };
-                if matches!(cell.get(), CacheEntry::Empty) {
-                    cell.set(CacheEntry::Live(env));
-                    true
-                } else {
-                    false
-                }
-            })
-            .unwrap_or(false);
-
-        if !returned {
-            // SAFETY: `env` is exclusively owned for `self.index` and was not returned to TLS.
-            unsafe { backend::delete(self.index, env) };
-        }
     }
 }
 
@@ -478,18 +374,220 @@ fn is_irish_prefix(word: &str, following: &str) -> bool {
         && following.next().is_some_and(|c| "aeiouáéíóúAEIOUÁÉÍÓÚ".contains(c))
 }
 
-/// Longer words are kept unstemmed.
-// shortcut: some stemmers take quadratic time in the word length, no real word comes close to this.
-pub(crate) const MAX_STEMMED_BYTES: usize = 1000;
+/// Where the Esperanto words of a text stand in respect of single quotes.
+#[derive(Default)]
+struct Esperanto {
+    /// Whether a single quote is open.
+    quote_open: bool,
+    /// Where the previous word ended.
+    previous_end: usize,
+}
 
-#[allow(clippy::too_many_lines)]
-pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Result<Vec<Token>, Error> {
-    let Some(mut env) = Stemmer::checkout(algorithm) else {
-        return Err(Error::NoTokenizer(algorithm));
+impl Esperanto {
+    /// Moves to the word of `len` bytes at `start`. A sentence end closes an open quote.
+    fn advance(&mut self, text: &str, start: usize, len: usize) {
+        self.quote_open &= !text[self.previous_end..start].contains(['.', '!', '?', '\n']);
+        self.previous_end = start + len;
+    }
+
+    /// Esperanto apostrophes that the segmenter leaves out of the word are elisions, unless they quote a phrase:
+    /// an apostrophe with no letter before it opens a quote, which the next closing one ends (or a sentence end).
+    /// Returns whether the word's start and end are elided.
+    fn elision(&mut self, text: &str, trimmed_start: usize, trimmed: &str) -> (bool, bool) {
+        let is_apostrophe = |c| normalize_punctuation(c) == '\'';
+        let opens = text[..trimmed_start]
+            .strip_suffix(is_apostrophe)
+            .is_some_and(|rest| !rest.ends_with(char::is_alphanumeric));
+        let closes = text[trimmed_start + trimmed.len()..].starts_with(is_apostrophe);
+        let (mut elided_start, mut elided_end) = (false, false);
+
+        if opens && closes && is_stas_elision(trimmed) {
+            self.quote_open = false;
+        } else {
+            elided_start = opens && is_stas_elision(trimmed);
+            self.quote_open |= opens && !elided_start;
+
+            if closes {
+                elided_end = !self.quote_open;
+                self.quote_open = false;
+            }
+        }
+
+        (elided_start, elided_end)
+    }
+}
+
+/// Splits Esperanto `l'` (`la`) off the front of `part`, as a token of its own, and moves the position of `part` past
+/// it. `start` is the position of the whole word.
+fn split_la<'a>(
+    part: &'a str,
+    trimmed: &str,
+    start: u32,
+    one_to_one: bool,
+    case_sensitive: bool,
+    part_start: &mut u32,
+    part_len: &mut u32,
+) -> Option<(Token, &'a str)> {
+    let rest = part
+        .strip_prefix("l'")
+        .or_else(|| part.strip_prefix("L'"))
+        .filter(|rest| !rest.is_empty())?;
+    let is_apostrophe = |c| normalize_punctuation(c) == '\'';
+
+    // The `l` may be followed by ignorable characters in the original: `l\u{ad}'`.
+    let before = if one_to_one {
+        1
+    } else {
+        trimmed
+            .chars()
+            .skip((*part_start - start) as usize)
+            .position(is_apostrophe)
+            .unwrap_or(1) as u32
+    }
+    .min(part_len.saturating_sub(1).max(1));
+    let text = if case_sensitive && part.starts_with('L') {
+        if !rest.chars().any(char::is_lowercase) && rest.chars().any(char::is_uppercase) {
+            "LA"
+        } else {
+            "La"
+        }
+    } else {
+        "la"
+    };
+    let token = Token {
+        text: text.to_owned(),
+        start: *part_start,
+        len: before,
     };
 
+    if *part_len > before + 1 {
+        *part_start += before + 1;
+        *part_len -= before + 1;
+    }
+
+    Some((token, rest))
+}
+
+/// Writes `trimmed` into `normalized` without the characters that don't change which word it is, and with the
+/// letter variants a stemmer expects. Returns whether every character kept its place: one char in, one char out.
+fn clean_word(trimmed: &str, algorithm: Algorithm, normalized: &mut String) -> bool {
+    let mut same_len_per_char = true;
+    for c in trimmed.chars() {
+        match c {
+            // The punt volat of `l·l`, as `segment_text` joined it or as a hyphenation point.
+            '\u{2022}' | '\u{2027}' if algorithm == Algorithm::Catalan => normalized.push('·'),
+            '\u{AD}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => same_len_per_char = false,
+            // Persian's stemmer needs ZWNJ (`nim-faseleh`) to tell verbal prefixes apart, then strips it itself.
+            '\u{200C}' if algorithm != Algorithm::Persian => same_len_per_char = false,
+            // Russian and Ukrainian stress marks. A grave one composes with `е` and `и`.
+            '\u{300}' | '\u{301}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => {
+                same_len_per_char = false;
+            }
+            '\u{400}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('Е'),
+            '\u{450}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('е'),
+            '\u{40D}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('И'),
+            '\u{45D}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('и'),
+            // Armenian emphasis, exclamation and question marks are written inside words.
+            '\u{55B}' | '\u{55C}' | '\u{55E}' if algorithm == Algorithm::Armenian => same_len_per_char = false,
+            // Vowel marks, kashida and the dagger alef are optional, and only some stemmers strip them.
+            '\u{64B}'..='\u{652}' | '\u{640}' if algorithm == Algorithm::Persian => same_len_per_char = false,
+            '\u{670}' if matches!(algorithm, Algorithm::Arabic | Algorithm::Persian) => same_len_per_char = false,
+            // Yiddish digraphs aren't decomposed by NFKC, and the stemmer expects paired letters before vowels.
+            '\u{5F0}' if algorithm == Algorithm::Yiddish => {
+                normalized.push_str("וו");
+                same_len_per_char = false;
+            }
+            '\u{5F1}' if algorithm == Algorithm::Yiddish => {
+                normalized.push_str("וי");
+                same_len_per_char = false;
+            }
+            '\u{5F2}' if algorithm == Algorithm::Yiddish => {
+                normalized.push_str("יי");
+                same_len_per_char = false;
+            }
+            _ => normalized.push(normalize_punctuation(c)),
+        }
+    }
+    same_len_per_char
+}
+
+/// The word with its Esperanto elision written out, which the stemmer restores a vowel from (`famili'`, `'stas`).
+fn restore_elision(part: &str, normalized: &str, elided_start: bool, elided_end: bool) -> Option<String> {
+    if elided_end && normalized.ends_with(part) {
+        Some(format!("{part}'"))
+    } else if elided_start && normalized.starts_with(part) {
+        // The restored `e` takes the case of the word, and the letter after it stays in line with the rest.
+        let shout = !part.chars().any(char::is_lowercase);
+        let (head, tail) = part.split_at(1);
+        Some(format!(
+            "{}{}{tail}",
+            if part.starts_with(char::is_uppercase) { 'E' } else { 'e' },
+            if shout { head.to_owned() } else { head.to_lowercase() }
+        ))
+    } else {
+        None
+    }
+}
+
+/// Stems an Esperanto `part` of `normalized`, restoring the vowel that its apostrophe elides. `after_l` is whether it
+/// is an `l` before an apostrophe, which stands for `la`.
+fn stem_esperanto(
+    env: &mut Stemmer,
+    part: &str,
+    normalized: &str,
+    (elided_start, elided_end): (bool, bool),
+    after_l: bool,
+    lowercased: &mut String,
+    case_sensitive: bool,
+) -> String {
+    let all_caps = elided_end
+        && normalized.ends_with(part)
+        && !part.chars().any(char::is_lowercase)
+        && part.chars().filter(|c| c.is_uppercase()).count() >= 2;
+    let elided = restore_elision(part, normalized, elided_start, elided_end);
+    let bare = elided.as_deref().unwrap_or(part);
+    if after_l {
+        lowercased.clear();
+        lowercased.push_str("la");
+    } else {
+        lowercase_into(bare, Algorithm::Esperanto, lowercased);
+    }
+
+    let text = stem_text(env, bare, lowercased, Algorithm::Esperanto, case_sensitive);
+    if case_sensitive && all_caps { text.to_uppercase() } else { text }
+}
+
+/// Longer words are kept unstemmed.
+// shortcut: some stemmers take quadratic time in the word length, no real word comes close to this.
+pub const MAX_STEMMED_BYTES: usize = 1000;
+
+pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Result<Vec<Token>, Error> {
+    debug_assert!(algorithm.is_snowball());
+    let index = c_int::from(algorithm as i8);
+    let slot = index as usize;
+
+    CACHE.with_borrow_mut(|cache| {
+        let cached = &mut cache.0[slot];
+        if cached.is_none() {
+            *cached = backend::new(slot, index);
+        }
+        let Some(env) = *cached else {
+            return Err(Error::NoTokenizer(algorithm));
+        };
+
+        Ok(tokenize_with(
+            &mut Stemmer { env, index },
+            text,
+            algorithm,
+            case_sensitive,
+        ))
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn tokenize_with(env: &mut Stemmer, text: &str, algorithm: Algorithm, case_sensitive: bool) -> Vec<Token> {
     if text.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     // Compatibility forms are folded before segmenting, so `CO₂` and `m²` are one word like `CO2` and `m2`. Tokens
@@ -501,14 +599,12 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
     let mut tokens = Vec::new();
     let mut normalized = String::new();
     let mut lowercased = String::new();
-    // Esperanto: whether a single quote is open, and where the previous word ended.
-    let (mut quote_open, mut previous_end) = (false, 0);
+    let mut esperanto = (algorithm == Algorithm::Esperanto).then(Esperanto::default);
 
     for (byte_start, segmented_word) in segment_text.unicode_word_indices() {
         let word = &text[byte_start..byte_start + segmented_word.len()];
-        if algorithm == Algorithm::Esperanto {
-            quote_open &= !text[previous_end..byte_start].contains(['.', '!', '?', '\n']);
-            previous_end = byte_start + word.len();
+        if let Some(esperanto) = &mut esperanto {
+            esperanto.advance(text, byte_start, word.len());
         }
         let is_apostrophe = |c| normalize_punctuation(c) == '\'';
         let unprefixed = word.trim_start_matches(is_apostrophe);
@@ -521,43 +617,7 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
         // Soft hyphens, joiners and stress marks don't change which word it is.
         normalized.clear();
         normalized.reserve(trimmed.len());
-        let mut same_len_per_char = true;
-        for c in trimmed.chars() {
-            match c {
-                // The punt volat of `l·l`, as `segment_text` joined it or as a hyphenation point.
-                '\u{2022}' | '\u{2027}' if algorithm == Algorithm::Catalan => normalized.push('·'),
-                '\u{AD}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => same_len_per_char = false,
-                // Persian's stemmer needs ZWNJ (`nim-faseleh`) to tell verbal prefixes apart, then strips it itself.
-                '\u{200C}' if algorithm != Algorithm::Persian => same_len_per_char = false,
-                // Russian and Ukrainian stress marks. A grave one composes with `е` and `и`.
-                '\u{300}' | '\u{301}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => {
-                    same_len_per_char = false;
-                }
-                '\u{400}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('Е'),
-                '\u{450}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('е'),
-                '\u{40D}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('И'),
-                '\u{45D}' if matches!(algorithm, Algorithm::Russian | Algorithm::Ukrainian) => normalized.push('и'),
-                // Armenian emphasis, exclamation and question marks are written inside words.
-                '\u{55B}' | '\u{55C}' | '\u{55E}' if algorithm == Algorithm::Armenian => same_len_per_char = false,
-                // Vowel marks, kashida and the dagger alef are optional, and only some stemmers strip them.
-                '\u{64B}'..='\u{652}' | '\u{640}' if algorithm == Algorithm::Persian => same_len_per_char = false,
-                '\u{670}' if matches!(algorithm, Algorithm::Arabic | Algorithm::Persian) => same_len_per_char = false,
-                // Yiddish digraphs aren't decomposed by NFKC, and the stemmer expects paired letters before vowels.
-                '\u{5F0}' if algorithm == Algorithm::Yiddish => {
-                    normalized.push_str("וו");
-                    same_len_per_char = false;
-                }
-                '\u{5F1}' if algorithm == Algorithm::Yiddish => {
-                    normalized.push_str("וי");
-                    same_len_per_char = false;
-                }
-                '\u{5F2}' if algorithm == Algorithm::Yiddish => {
-                    normalized.push_str("יי");
-                    same_len_per_char = false;
-                }
-                _ => normalized.push(normalize_punctuation(c)),
-            }
-        }
+        let same_len_per_char = clean_word(trimmed, algorithm, &mut normalized);
 
         if !normalized.chars().any(char::is_alphanumeric) {
             continue;
@@ -580,27 +640,9 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
         let len = trimmed.chars().count();
         let one_to_one = same_len_per_char && normalized.chars().count() == len;
 
-        // Esperanto apostrophes that the segmenter leaves out of the word are elisions, unless they quote a phrase:
-        // an apostrophe with no letter before it opens a quote, which the next closing one ends (or a sentence end).
-        let (mut elided_start, mut elided_end) = (false, false);
-        if algorithm == Algorithm::Esperanto {
-            let before = &text[..trimmed_start];
-            let opens = before
-                .strip_suffix(is_apostrophe)
-                .is_some_and(|rest| !rest.ends_with(char::is_alphanumeric));
-            let closes = text[trimmed_start + trimmed.len()..].starts_with(is_apostrophe);
-            if opens && closes && is_stas_elision(trimmed) {
-                quote_open = false;
-            } else {
-                elided_start = opens && is_stas_elision(trimmed);
-                quote_open |= opens && !elided_start;
-
-                if closes {
-                    elided_end = !quote_open;
-                    quote_open = false;
-                }
-            }
-        }
+        let elision = esperanto
+            .as_mut()
+            .map(|esperanto| esperanto.elision(text, trimmed_start, trimmed));
 
         // Compatibility ligatures such as `ﷺ` normalize into several words.
         let mut min_start = start;
@@ -618,41 +660,23 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
             };
 
             // Esperanto shortens `la` to `l'`, with or without a space after the apostrophe.
-            if algorithm == Algorithm::Esperanto
-                && let Some(rest) = part.strip_prefix("l'").or_else(|| part.strip_prefix("L'"))
-                && !rest.is_empty()
-            {
-                // The `l` may be followed by ignorable characters in the original: `l\u{ad}'`.
-                let before = if one_to_one {
-                    1
-                } else {
-                    trimmed
-                        .chars()
-                        .skip((part_start - start) as usize)
-                        .position(is_apostrophe)
-                        .unwrap_or(1) as u32
-                }
-                .min(part_len.saturating_sub(1).max(1));
-                tokens.push(Token {
-                    text: if case_sensitive && part.starts_with('L') {
-                        if !rest.chars().any(char::is_lowercase) && rest.chars().any(char::is_uppercase) {
-                            "LA"
-                        } else {
-                            "La"
-                        }
-                    } else {
-                        "la"
+            if elision.is_some() {
+                let before_split = part_start;
+                if let Some((token, rest)) = split_la(
+                    part,
+                    trimmed,
+                    start,
+                    one_to_one,
+                    case_sensitive,
+                    &mut part_start,
+                    &mut part_len,
+                ) {
+                    tokens.push(token);
+                    part = rest;
+                    if part_start != before_split {
+                        min_start = min_start.max(part_start);
                     }
-                    .to_owned(),
-                    start: part_start,
-                    len: before,
-                });
-                if part_len > before + 1 {
-                    part_start += before + 1;
-                    part_len -= before + 1;
-                    min_start = min_start.max(part_start);
                 }
-                part = rest;
             }
 
             // The elided word is a token of its own: `jusqu'à` must not match a bare `à`.
@@ -660,7 +684,7 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
                 let prefix_len = prefix.chars().count() as u32;
                 lowercase_into(prefix, algorithm, &mut lowercased);
                 tokens.push(Token {
-                    text: stem_text(&mut env, prefix, &mut lowercased, algorithm, case_sensitive),
+                    text: stem_text(env, prefix, &mut lowercased, algorithm, case_sensitive),
                     start: part_start,
                     len: if one_to_one { prefix_len } else { part_len },
                 });
@@ -672,41 +696,14 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
             }
 
             // The stemmer restores an elided Esperanto vowel from its apostrophe (`famili'`, `'stas`).
-            let elided: String;
-            let mut bare = part;
-            let elided_all_caps = algorithm == Algorithm::Esperanto
-                && elided_end
-                && normalized.ends_with(part)
-                && !part.chars().any(char::is_lowercase)
-                && part.chars().filter(|c| c.is_uppercase()).count() >= 2;
-            if elided_end && normalized.ends_with(part) {
-                elided = format!("{bare}'");
-                bare = &elided;
-            } else if elided_start && normalized.starts_with(part) {
-                // The restored `e` takes the case of the word, and the letter after it stays in line with the rest.
-                let shout = !part.chars().any(char::is_lowercase);
-                let (head, tail) = part.split_at(1);
-                elided = format!(
-                    "{}{}{tail}",
-                    if part.starts_with(char::is_uppercase) { 'E' } else { 'e' },
-                    if shout { head.to_owned() } else { head.to_lowercase() }
-                );
-                bare = &elided;
-            }
-            if algorithm == Algorithm::Esperanto
-                && matches!(trimmed, "l" | "L")
-                && text[trimmed_start + trimmed.len()..].starts_with(is_apostrophe)
-            {
-                lowercased.clear();
-                lowercased.push_str("la");
+            let token_text = if let Some(elision) = elision {
+                let after_l =
+                    matches!(trimmed, "l" | "L") && text[trimmed_start + trimmed.len()..].starts_with(is_apostrophe);
+                stem_esperanto(env, part, &normalized, elision, after_l, &mut lowercased, case_sensitive)
             } else {
-                lowercase_into(bare, algorithm, &mut lowercased);
-            }
-
-            let mut token_text = stem_text(&mut env, bare, &mut lowercased, algorithm, case_sensitive);
-            if case_sensitive && elided_all_caps {
-                token_text = token_text.to_uppercase();
-            }
+                lowercase_into(part, algorithm, &mut lowercased);
+                stem_text(env, part, &mut lowercased, algorithm, case_sensitive)
+            };
 
             tokens.push(Token {
                 text: token_text,
@@ -717,7 +714,7 @@ pub fn tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Resul
     }
 
     source.remap(&mut tokens);
-    Ok(tokens)
+    tokens
 }
 
 /// Freestanding libc allocation and memory shims for compiling Snowball C runtime on `wasm32-unknown-unknown`.
@@ -733,6 +730,7 @@ mod wasm_libc_shim {
     /// # Safety
     /// Follows C `malloc`: returns null on allocation failure or a pointer aligned to `WASM_ALLOC_ALIGN`.
     #[unsafe(no_mangle)]
+    #[allow(clippy::cast_ptr_alignment)]
     pub unsafe extern "C" fn lt_wasm_malloc(size: usize) -> *mut u8 {
         let Some(total) = WASM_ALLOC_ALIGN.checked_add(size) else {
             return ptr::null_mut();
@@ -755,6 +753,7 @@ mod wasm_libc_shim {
     /// # Safety
     /// `ptr` must be null or previously returned by `lt_wasm_malloc` / `lt_wasm_realloc` and not yet freed.
     #[unsafe(no_mangle)]
+    #[allow(clippy::cast_ptr_alignment)]
     pub unsafe extern "C" fn lt_wasm_free(ptr: *mut u8) {
         if ptr.is_null() {
             return;
@@ -771,6 +770,7 @@ mod wasm_libc_shim {
     /// # Safety
     /// `ptr` must be null or previously returned by `lt_wasm_malloc` / `lt_wasm_realloc` and not yet freed.
     #[unsafe(no_mangle)]
+    #[allow(clippy::cast_ptr_alignment)]
     pub unsafe extern "C" fn lt_wasm_realloc(ptr: *mut u8, new_size: usize) -> *mut u8 {
         if ptr.is_null() {
             // SAFETY: Equivalent to `lt_wasm_malloc`.

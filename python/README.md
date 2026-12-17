@@ -25,7 +25,7 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 
 ### Find matches in the original text
 
-`tokenize` returns tokens for `find_match` and `find_all_matches`. A first match is a span or `None`. Recover the original text with `text[hit.offset:hit.offset + hit.len]`. Catch `TokenizerError` for unavailable algorithms or dictionaries.
+`tokenize` returns tokens for `find_match` and `find_all_matches`. A first match is a span or `None`. Recover the original text with `text[hit.offset:hit.offset + hit.len]`. To search one text for many needles, pass `Haystack(tokens)` instead of the token list, which skips copying the tokens on every call. Catch `TokenizerError` for unavailable algorithms or dictionaries.
 
 Use the same algorithm for the query and the text. See [finding every match](examples/basic.py).
 

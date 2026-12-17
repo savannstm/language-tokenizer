@@ -1,7 +1,6 @@
 """Linguistic tokenization and token matching. Offsets count Unicode code points."""
 from dataclasses import dataclass
 from enum import IntEnum
-from math import isfinite
 from os import PathLike, fspath
 from typing import Sequence
 
@@ -13,12 +12,15 @@ from ._native import (
 __all__ = [
     "Algorithm", "JapaneseDictionaryKind", "Token", "MatchMode", "MatchResult",
     "TokenizerError", "NoTokenizerError", "NoDictionaryError", "UnknownAlgorithm",
-    "tokenize", "find_match", "find_all_matches", "set_dictionary_path",
+    "Haystack", "tokenize", "find_match", "find_all_matches", "set_dictionary_path",
     "set_dictionary_bundle", "set_japanese_embedded_dictionary", "__version__",
 ]
 
 _ALGORITHMS = {entry[0]: entry[1:] for entry in _native.algorithms()}
 _ALGORITHMS_BY_NAME = {metadata[0].lower(): value for value, metadata in _ALGORITHMS.items()}
+
+
+_MATCH_KINDS = ("exact", "fuzzy", "both")
 
 
 class Algorithm(IntEnum):
@@ -128,13 +130,15 @@ class MatchMode:
     threshold: float | None = None
 
     def __post_init__(self):
-        if self.kind not in ("exact", "fuzzy", "both"):
+        if self.kind not in _MATCH_KINDS:
             raise ValueError("invalid match mode")
         if self.kind == "exact":
             if self.threshold is not None:
                 raise ValueError("exact mode has no threshold")
-        elif self.threshold is None or not isfinite(self.threshold) or not 0 <= self.threshold <= 1:
+        elif self.threshold is None:
             raise ValueError("threshold must be a finite number in [0, 1]")
+        else:
+            _native.check_match_mode(_MATCH_KINDS.index(self.kind), self.threshold)
 
     @classmethod
     def exact(cls) -> "MatchMode":
@@ -174,19 +178,30 @@ def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Toke
 
 
 def _matches(haystack, needle, algorithm, mode, permissive, all_matches):
-    return _native.find_matches(haystack, needle, Algorithm(algorithm),
-                                ("exact", "fuzzy", "both").index(mode.kind),
-                                mode.threshold if mode.threshold is not None else 1.0,
-                                permissive, all_matches)
+    native = haystack._native if isinstance(haystack, Haystack) else _native.Haystack(haystack)
+    return native.find_matches(needle, Algorithm(algorithm),
+                               _MATCH_KINDS.index(mode.kind),
+                               mode.threshold if mode.threshold is not None else 1.0,
+                               permissive, all_matches)
 
 
-def find_match(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm,
+class Haystack:
+    """Tokens copied once, so that searching them for many needles doesn't copy them on every call.
+
+    Pass it as the `haystack` of `find_match` and `find_all_matches`. It keeps the tokens as they were
+    when it was created."""
+
+    def __init__(self, tokens: Sequence[Token]):
+        self._native = _native.Haystack(tokens)
+
+
+def find_match(haystack: Sequence[Token] | Haystack, needle: Sequence[Token], algorithm: Algorithm,
                mode: MatchMode, permissive: bool) -> MatchResult | None:
     matches = _matches(haystack, needle, algorithm, mode, permissive, False)
     return MatchResult(*matches[0]) if matches else None
 
 
-def find_all_matches(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm,
+def find_all_matches(haystack: Sequence[Token] | Haystack, needle: Sequence[Token], algorithm: Algorithm,
                      mode: MatchMode, permissive: bool) -> list[MatchResult]:
     return [MatchResult(*data) for data in _matches(haystack, needle, algorithm, mode, permissive, True)]
 

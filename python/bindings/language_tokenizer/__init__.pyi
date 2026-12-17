@@ -122,11 +122,17 @@ def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Toke
     """Split `text` into normalized words. Raises `NoTokenizerError` or `NoDictionaryError`."""
     ...
 
-def find_match(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> MatchResult | None:
+class Haystack:
+    """Tokens copied once, so that searching them for many needles doesn't copy them on every call."""
+
+    def __init__(self, tokens: Sequence[Token]) -> None: ...
+
+
+def find_match(haystack: Sequence[Token] | Haystack, needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> MatchResult | None:
     """The first place `needle` appears in `haystack`, or `None`. Offsets count characters of the text."""
     ...
 
-def find_all_matches(haystack: Sequence[Token], needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> list[MatchResult]:
+def find_all_matches(haystack: Sequence[Token] | Haystack, needle: Sequence[Token], algorithm: Algorithm, mode: MatchMode, permissive: bool) -> list[MatchResult]:
     """Every place `needle` appears in `haystack`, in order."""
     ...
 

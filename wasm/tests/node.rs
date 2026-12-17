@@ -2,10 +2,10 @@
 
 use js_sys::{Array, Object, Reflect};
 use language_tokenizer_wasm::{
-    WasmAlgorithm, WasmJapaneseDictionaryKind, WasmMatchMode, WasmMatchModeKind, algorithm_from_name, find_all_matches,
-    find_match, set_dictionary_bundle, set_japanese_embedded_dictionary, tokenize,
+    WasmAlgorithm, WasmHaystack, WasmJapaneseDictionaryKind, WasmMatchMode, WasmMatchModeKind, algorithm_from_name,
+    find_all_matches, find_match, set_dictionary_bundle, set_japanese_embedded_dictionary, tokenize,
 };
-use wasm_bindgen::{JsError, JsValue};
+use wasm_bindgen::{JsCast, JsError, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test]
@@ -127,6 +127,7 @@ fn match_modes_report_their_kind_and_threshold() {
 }
 
 #[wasm_bindgen_test]
+#[allow(clippy::similar_names)]
 fn exact_and_fuzzy_results_are_objects_with_their_fields() {
     let haystack = Array::of2(&js_token("dog", 0.0, 3.0), &js_token("cat", 4.0, 3.0));
     let needle = Array::of1(&js_token("cat", 0.0, 3.0));
@@ -193,7 +194,7 @@ fn sparse_and_non_array_inputs_return_js_errors() {
     };
     assert!(error_message(err).contains("haystack[0]"));
 
-    let non_array: Array = Object::new().into();
+    let non_array: Array = Object::new().unchecked_into();
     let Err(err) = find_match(&non_array, &valid, WasmAlgorithm::English, &mode, false) else {
         panic!("non-array accepted");
     };
@@ -201,7 +202,7 @@ fn sparse_and_non_array_inputs_return_js_errors() {
 }
 
 #[wasm_bindgen_test]
-fn invalid_thresholds_names_and_disabled_dictionary_setters_error() {
+fn invalid_thresholds_and_names_error_and_disabled_dictionary_setters_refuse() {
     assert!(WasmMatchMode::fuzzy(-0.1).is_err());
     assert!(WasmMatchMode::fuzzy(f64::NAN).is_err());
     assert!(WasmMatchMode::both(1.1).is_err());
@@ -213,7 +214,7 @@ fn invalid_thresholds_names_and_disabled_dictionary_setters_error() {
     assert!(error_message(err).len() < 120);
 
     #[cfg(not(feature = "japanese-lindera"))]
-    assert!(set_japanese_embedded_dictionary(WasmJapaneseDictionaryKind::Ipadic).is_err());
+    assert!(!set_japanese_embedded_dictionary(WasmJapaneseDictionaryKind::Ipadic));
 
     #[cfg(not(all(
         feature = "lindera-bundle",
@@ -223,7 +224,10 @@ fn invalid_thresholds_names_and_disabled_dictionary_setters_error() {
             feature = "korean-lindera"
         )
     )))]
-    assert!(set_dictionary_bundle(WasmAlgorithm::Japanese, None).is_err());
+    assert!(matches!(
+        set_dictionary_bundle(WasmAlgorithm::Japanese, None),
+        Ok(false)
+    ));
 }
 
 #[wasm_bindgen_test]
@@ -255,5 +259,32 @@ fn find_all_matches_handles_both_permissive_and_misses() {
         ))
         .length(),
         0
+    );
+}
+
+#[wasm_bindgen_test]
+fn haystack_answers_many_needles_like_the_free_functions() {
+    let algorithm = WasmAlgorithm::English;
+    let tokens = tokenize("cats and more cats", algorithm, false).unwrap();
+    let haystack = WasmHaystack::new(&tokens).unwrap();
+    let mode = WasmMatchMode::exact();
+
+    for word in ["cat", "more", "dog"] {
+        let needle = tokenize(word, algorithm, false).unwrap();
+        let direct = find_match(&tokens, &needle, algorithm, &mode, false).unwrap();
+        let held = haystack.find_match(&needle, algorithm, &mode, false).unwrap();
+        assert_eq!(
+            js_sys::JSON::stringify(&direct).unwrap(),
+            js_sys::JSON::stringify(&held).unwrap()
+        );
+    }
+
+    let needle = tokenize("cat", algorithm, false).unwrap();
+    assert_eq!(
+        haystack
+            .find_all_matches(&needle, algorithm, &mode, false)
+            .unwrap()
+            .length(),
+        2
     );
 }

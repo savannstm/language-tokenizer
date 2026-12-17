@@ -6,8 +6,7 @@
 #
 # Targets are the bins in fuzz/Cargo.toml; a target with a feature of its own name (lindera, bundle) is built with it.
 # Each target uses fuzz/dict/<target>.dict, or fuzz/dict/text.dict if it has none. Any file is a valid seed: to keep a crash as a regression
-# test, copy it into fuzz/seeds/. The corpus maintains itself (fuzz/corpus.tar.gz, if there is one,
-# is a head start for an empty corpus). Everything generated goes to $FUZZ_WORK (default ~/.cache/fuzz/<repo>).
+# test, copy it into fuzz/seeds/. The corpus maintains itself (CI carries it between runs). Everything generated goes to $FUZZ_WORK (default ~/.cache/fuzz/<repo>).
 #
 # Reported: crashes, hangs (over 5 s), memory errors, leaks, and runaway allocations (MEMORY_MB, default 2048).
 #
@@ -84,7 +83,7 @@ mkdir -p "$work"
 cat > "$work/cc" << EOF
 #!/bin/sh
 case \$CARGO_MANIFEST_DIR in
-    $(cd "$fuzz/.." && pwd -P)*) exec "$afl/bin/afl-clang-fast" "\$@" ;;
+    "$(cd "$fuzz/.." && pwd -P)"*) exec "$afl/bin/afl-clang-fast" "\$@" ;;
 esac
 exec cc "\$@"
 EOF
@@ -99,7 +98,7 @@ fast=$work/fast/$triple/release/$target
 if ((smoke)); then
     asan=$fast
 else
-    AFL_USE_ASAN=1 RUSTFLAGS=-Zsanitizer=address ASAN_OPTIONS=detect_leaks=0 build asan
+    AFL_USE_ASAN=1 RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address" ASAN_OPTIONS=detect_leaks=0 build asan
     asan=$work/asan/$triple/release/$target
 fi
 
@@ -143,9 +142,6 @@ if ((!smoke)); then
     [[ -z $fixed ]] || xargs -d '\n' rm -f <<< "$fixed"
 fi
 check "$known" "earlier finding"
-if [[ $target != bundle && -z $(ls -A "$corpus") && -f $fuzz/corpus.tar.gz ]]; then
-    tar -xzf "$fuzz/corpus.tar.gz" -C "$corpus"
-fi
 find "$fuzz/seeds" -type f ! -name '.*' "${seed_filter[@]}" -exec cp -f -t "$corpus" {} + 2> /dev/null || true
 [[ -n $(ls -A "$corpus") ]] || echo seed > "$corpus/seed"
 

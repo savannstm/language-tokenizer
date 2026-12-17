@@ -5,6 +5,7 @@ fn main() {
     let enabled = |feature: &str| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some();
 
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=src/snowball_names.in");
     println!("cargo::rustc-check-cfg=cfg(snowball_backend, system_snowball, lindera_backend, icu_backend)");
 
     if ["JAPANESE_LINDERA", "CHINESE_LINDERA", "KOREAN_LINDERA"]
@@ -83,48 +84,8 @@ fn build_snowball() {
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};
 
-    // Must stay in exact lockstep with the Snowball variants of `Algorithm` (`0..39`).
-    const ALGORITHMS: [&str; 39] = [
-        "arabic",
-        "armenian",
-        "basque",
-        "catalan",
-        "czech",
-        "danish",
-        "dutch",
-        "dutch_porter",
-        "earlymodernenglish",
-        "english",
-        "esperanto",
-        "estonian",
-        "finnish",
-        "french",
-        "german",
-        "greek",
-        "hindi",
-        "hungarian",
-        "indonesian",
-        "irish",
-        "italian",
-        "lithuanian",
-        "lovins",
-        "nepali",
-        "norwegian",
-        "persian",
-        "polish",
-        "porter",
-        "portuguese",
-        "romanian",
-        "russian",
-        "serbian",
-        "sesotho",
-        "spanish",
-        "swedish",
-        "tamil",
-        "turkish",
-        "ukrainian",
-        "yiddish",
-    ];
+    // Must stay in exact lockstep with the Snowball variants of `Algorithm` (`0..39`), which `snowball::tests` checks.
+    const ALGORITHMS: [&str; 39] = include!("src/snowball_names.in");
 
     const COMPILER_FILES: [&str; 6] = [
         "3rdparty/snowball/compiler/analyser.c",

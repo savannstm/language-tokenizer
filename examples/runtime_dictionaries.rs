@@ -14,6 +14,7 @@ use language_tokenizer::{Algorithm, set_dictionary_path, tokenize};
 #[cfg(feature = "japanese-lindera")]
 use language_tokenizer::{JapaneseDictionaryKind, set_japanese_embedded_dictionary};
 
+#[allow(clippy::unnecessary_wraps)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "japanese-lindera")]
     {

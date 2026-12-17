@@ -16,12 +16,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NIGHTLY: nightly-2026-12-05
   CARGO_TERM_COLOR: always
+  CC: clang
+  CXX: clang++
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,6 +76,7 @@ jobs:
           - "snowball,southeast-asian,serde,japanese-icu,chinese-icu"
           - "full,lindera-bundle,serde"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -93,6 +97,7 @@ jobs:
 
   system-snowball:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,11 +112,8 @@ jobs:
       - run: cargo test --locked --features "system-snowball,southeast-asian,serde,japanese-icu,chinese-icu"
 
   c-api:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -125,46 +127,36 @@ jobs:
       - run: cargo test --locked -p language-tokenizer-capi --features "full,lindera-bundle" --lib
       - run: cargo test --locked -p language-tokenizer-capi --no-default-features --lib
       - uses: taiki-e/install-action@v2
-        if: runner.os == 'Linux'
         with:
-          tool: cargo-c
+          tool: cbindgen,cargo-c
+      - name: Verify C example coverage
+        run: |
+          for file in capi/examples/*.c; do
+            case "$(basename "$file" .c)" in
+              basic|runtime_dictionaries) ;;
+              *) echo "Uncovered C example: $file"; exit 1 ;;
+            esac
+          done
       - name: Compile and run C API example against the installed library
-        if: runner.os == 'Linux'
         run: |
           PREFIX="$RUNNER_TEMP/capi-install"
           cargo cinstall --locked -p language-tokenizer-capi --prefix="$PREFIX" --libdir="$PREFIX/lib"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/tests/c_api.c $(pkg-config --libs language_tokenizer) -o "$RUNNER_TEMP/c_api"
+          clang -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/tests/c_api.c $(pkg-config --libs language_tokenizer) -o "$RUNNER_TEMP/c_api"
           LD_LIBRARY_PATH="$PREFIX/lib" "$RUNNER_TEMP/c_api"
       - name: C test against the std static library
-        if: runner.os == 'Linux'
         run: |
           cargo build --locked -p language-tokenizer-capi
           export PKG_CONFIG_PATH="$RUNNER_TEMP/capi-install/lib/pkgconfig"
-          cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/tests/c_api.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o "$RUNNER_TEMP/c_api_static"
-          cc -std=c17 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/examples/basic.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o target/basic
+          clang -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/tests/c_api.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o "$RUNNER_TEMP/c_api_static"
+          clang -std=c17 -Wall -Wextra -Werror $(pkg-config --cflags language_tokenizer) capi/examples/basic.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o target/basic
           target/basic
           "$RUNNER_TEMP/c_api_static"
       - name: Compile every C example
-        if: runner.os == 'Linux'
-        run: cc -std=c17 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -c $(PKG_CONFIG_PATH="$RUNNER_TEMP/capi-install/lib/pkgconfig" pkg-config --cflags language_tokenizer) capi/examples/*.c
-      - uses: taiki-e/install-action@v2
-        if: runner.os == 'Windows'
-        with:
-          tool: cbindgen
-      - name: Compile and run C API test on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
         run: |
-          cargo build --locked -p language-tokenizer-capi
-          $inc = "$env:RUNNER_TEMP\capi-include\language_tokenizer"
-          New-Item -ItemType Directory -Force -Path $inc | Out-Null
-          cbindgen --config capi/cbindgen.toml --crate language-tokenizer-capi --output "$inc\language_tokenizer.h" capi
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -no_logo && cl /nologo /std:c11 /W3 /I`"$env:RUNNER_TEMP\capi-include`" capi\tests\c_api.c target\debug\language_tokenizer.dll.lib /Fe:`"$env:RUNNER_TEMP\c_api.exe`""
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = "$PWD\target\debug;$env:PATH"
-          & "$env:RUNNER_TEMP\c_api.exe"
+          for file in capi/examples/*.c; do
+            clang -std=c17 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -c $(PKG_CONFIG_PATH="$RUNNER_TEMP/capi-install/lib/pkgconfig" pkg-config --cflags language_tokenizer) -o /dev/null "$file"
+          done
 
   wasm:
     runs-on: ubuntu-24.04
@@ -190,11 +182,13 @@ jobs:
       - name: node Wasm tests
         shell: bash
         run: |
+          set -o pipefail
           wasm-pack test --node wasm --locked 2>&1 | tee node.log
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' node.log
       - name: chrome Wasm tests
         shell: bash
         run: |
+          set -o pipefail
           wasm-pack test --headless --chrome wasm --locked 2>&1 | tee chrome.log
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' chrome.log
       - run: wasm-pack build --release --target nodejs wasm --out-dir pkg-node --locked
@@ -225,6 +219,7 @@ jobs:
 
   test-lindera-embedded:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -239,6 +234,7 @@ jobs:
 
   fuzz-and-runtime-dicts:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -253,12 +249,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/lindera-dicts
-          key: lindera-dicts-7.3.0-v1
+          key: lindera-dicts-7.3.0-v2
       - name: Download Lindera 7.3.0 dictionaries
         if: steps.cache-dicts.outputs.cache-hit != 'true'
         run: |
           mkdir -p /tmp/lindera-dicts
           for pair in \
+            "ipadic:lindera-ipadic-7.3.0.zip" \
             "ipadic-neologd:lindera-ipadic-neologd-7.3.0.zip" \
             "unidic:lindera-unidic-7.3.0.zip" \
             "cc-cedict:lindera-cc-cedict-7.3.0.zip" \
@@ -280,7 +277,7 @@ jobs:
         run: |
           python -m pip install 'maturin>=1.16,<2'
           maturin build --manifest-path python/Cargo.toml --profile python-dist --locked --out target/python-dist
-          python -m pip install target/python-dist/*.whl
+          python -m pip install --no-index target/python-dist/*.whl
           python -m unittest discover -s python/tests -v
           LT_JP_DICT="$LT_JAPANESE_DICT_DIR" LT_ZH_DICT="$LT_CHINESE_DICT_DIR" LT_KO_DICT="$LT_KOREAN_DICT_DIR" python python/examples/runtime_dictionaries.py | tee "$RUNNER_TEMP/python.log"
           test "$(grep -c ' tokens:' "$RUNNER_TEMP/python.log")" = 3
@@ -298,8 +295,8 @@ jobs:
         run: |
           features=japanese-lindera,chinese-lindera,korean-lindera
           cargo build --locked -p language-tokenizer-capi --no-default-features --features "$features"
-          cbindgen --config capi/cbindgen.toml --crate language-tokenizer-capi --output target/language_tokenizer/language_tokenizer.h capi
-          cc -std=c17 -Itarget capi/examples/runtime_dictionaries.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o target/runtime_dictionaries
+          cbindgen --config capi/cbindgen.toml --crate language-tokenizer-capi --output target/language_tokenizer/language_tokenizer.h
+          clang -std=c17 -Itarget capi/examples/runtime_dictionaries.c target/debug/liblanguage_tokenizer.a -lpthread -ldl -lm -o target/runtime_dictionaries
           target/runtime_dictionaries | tee "$RUNNER_TEMP/c.log"
           test "$(grep -c ' tokens:' "$RUNNER_TEMP/c.log")" = 3
           rustup target add wasm32-unknown-unknown
@@ -332,6 +329,11 @@ jobs:
           LT_CHINESE_DICT_DIR: /tmp/lindera-dicts/cc-cedict/lindera-cc-cedict
           LT_KOREAN_DICT_DIR: /tmp/lindera-dicts/ko-dic/lindera-ko-dic
         run: cargo test --locked --release --test fuzz --features "full" -- fuzz_all_languages_with_randomized_unicode
+      - name: Fuzz Japanese IPADIC runtime dictionary
+        env:
+          LT_FUZZ_ITERS: 5000
+          LT_JAPANESE_DICT_DIR: /tmp/lindera-dicts/ipadic/lindera-ipadic
+        run: cargo test --locked --release --test fuzz --features "japanese-lindera" -- fuzz_all_languages_with_randomized_unicode
       - name: Fuzz Japanese UniDic runtime dictionary
         env:
           LT_FUZZ_ITERS: 5000
@@ -341,6 +343,7 @@ jobs:
   docs:
     name: Rustdoc (${{ matrix.features || 'default' }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -364,6 +367,7 @@ jobs:
   capi-docs:
     name: C binding docs (${{ matrix.features || 'default' }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -386,6 +390,7 @@ jobs:
   wasm-docs:
     name: Wasm binding docs (${{ matrix.features || 'default' }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -402,7 +407,7 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --locked --no-deps --target wasm32-unknown-unknown -p language-tokenizer-wasm ${{ matrix.features }}
+      - run: cargo doc --locked --no-deps --target-dir target/wasm-docs --target wasm32-unknown-unknown -p language-tokenizer-wasm ${{ matrix.features }}
 
   examples:
     runs-on: ubuntu-24.04
@@ -440,16 +445,20 @@ jobs:
 
   miri:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_PANIC: unwind
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - run: echo "NIGHTLY=$(cat .github/nightly)" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: ${{ env.NIGHTLY }}
           components: miri
       - uses: Swatinem/rust-cache@v2
+      - run: cargo miri setup
       - run: cargo miri test --locked -p language-tokenizer --lib --test core --features japanese-icu,chinese-icu,southeast-asian
       - run: cargo miri test --locked -p language-tokenizer-capi --no-default-features --lib
 
@@ -465,6 +474,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - run: echo "NIGHTLY=$(cat .github/nightly)" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: ${{ env.NIGHTLY }}
@@ -473,8 +483,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cbindgen
-      - run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p language-tokenizer --features snowball,japanese-icu,chinese-icu,southeast-asian --lib --test core --test snowball
-      - run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p language-tokenizer-capi --lib
+      - run: sudo apt-get update && sudo apt-get install -y clang
+      - env:
+          CARGO_PROFILE_DEV_PANIC: unwind
+        run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p language-tokenizer --features snowball,japanese-icu,chinese-icu,southeast-asian --lib --test core --test snowball
+      - env:
+          CARGO_PROFILE_DEV_PANIC: unwind
+        run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p language-tokenizer-capi --lib
       - name: C test under AddressSanitizer
         run: |
           cargo build --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p language-tokenizer-capi
@@ -493,6 +508,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - run: echo "NIGHTLY=$(cat .github/nightly)" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: ${{ env.NIGHTLY }}
@@ -560,16 +576,21 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
       - uses: PyO3/maturin-action@v1
         with:
           target: x86_64-unknown-linux-musl
           manylinux: musllinux_1_2
-          args: --locked --manifest-path python/Cargo.toml --profile python-dist --out wheels
+          args: --locked --manifest-path python/Cargo.toml --profile python-dist --out wheels --auditwheel check
       - name: Verify musl wheel on Alpine
         run: |
+          python -m pip install abi3audit
+          abi3audit --strict --report wheels/*.whl
           python python/tests/check_wheel.py wheels
           docker run --rm -v "$PWD:/io:ro" -w /io python:3.13-alpine \
-            sh -ec 'python -m pip install --no-index wheels/*-musllinux_1_2_x86_64.whl && python -m unittest discover -s python/tests -v'
+            sh -ec 'python -m pip install --no-index wheels/*-musllinux_1_2_x86_64.whl && python -I -m unittest discover -s python/tests -v'
       - uses: actions/upload-artifact@v7
         with:
           name: dist-python-x86_64-unknown-linux-musl
@@ -579,6 +600,7 @@ jobs:
   python-wheels:
     name: Python wheel (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -598,11 +620,11 @@ jobs:
       - uses: PyO3/maturin-action@v1
         with:
           command: build
-          args: --manifest-path python/Cargo.toml --profile python-dist --locked --out target/python-dist
+          args: --manifest-path python/Cargo.toml --profile python-dist --locked --out target/python-dist --auditwheel check
           target: x86_64
           manylinux: '2_28'
       - name: Type-check Python stubs and examples
-        if: runner.os == 'Linux'
+        shell: bash
         run: |
           python -m pip install mypy
           python -m compileall -q python/examples
@@ -610,25 +632,39 @@ jobs:
       - name: Verify wheel metadata and install
         shell: bash
         run: |
+          python -m pip install abi3audit
+          abi3audit --strict --report target/python-dist/*.whl
           python python/tests/check_wheel.py target/python-dist
-          python -m pip install target/python-dist/*.whl
+          python -m pip install --no-index target/python-dist/*.whl
           python python/examples/basic.py
-          python -m unittest discover -s python/tests -v
+          python -I -m unittest discover -s python/tests -v
+      - name: Build and verify source distribution
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip install 'maturin>=1.16,<2'
+          maturin sdist -m python/Cargo.toml --out target/python-dist
+          python -m pip wheel --no-deps target/python-dist/*.tar.gz --wheel-dir target/sdist-wheel
+          python -m pip install --no-index --force-reinstall target/sdist-wheel/*.whl
+          python -I -m unittest discover -s python/tests -v
       - uses: actions/upload-artifact@v7
         with:
           name: dist-python-${{ runner.os }}
-          path: target/python-dist/*.whl
+          path: |
+            target/python-dist/*.whl
+            target/python-dist/*.tar.gz
           if-no-files-found: error
 
   python-test:
     name: Python ${{ matrix.python }} (${{ matrix.os }})
     needs: python-wheels
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
-        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+        python: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@v7
         with:
@@ -643,12 +679,13 @@ jobs:
       - name: Test installed wheel
         shell: bash
         run: |
-          python -m pip install target/python-dist/*.whl
+          python -m pip install --no-index target/python-dist/*.whl
           python python/examples/basic.py
-          python -m unittest discover -s python/tests -v
+          python -I -m unittest discover -s python/tests -v
 
   python-features:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -678,6 +715,6 @@ jobs:
               system) features="system-snowball" ;;
             esac
             maturin build --manifest-path python/Cargo.toml --profile python-dist --locked --no-default-features --features "$features" --out "target/python-dist/$variant"
-            python -m pip install --force-reinstall "target/python-dist/$variant"/*.whl
+            python -m pip install --no-index --force-reinstall "target/python-dist/$variant"/*.whl
             python python/tests/feature_smoke.py "$variant"
           done

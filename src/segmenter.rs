@@ -35,15 +35,13 @@ use std::borrow::Cow;
 use std::io::{Cursor, Read as _};
 #[cfg(any(snowball_backend, lindera_backend, icu_backend))]
 use std::ops::Range;
+use std::path::PathBuf;
 #[cfg(all(lindera_backend, feature = "lindera-bundle"))]
 use std::sync::Arc;
 #[cfg(icu_backend)]
 use std::sync::LazyLock;
 #[cfg(lindera_backend)]
-use std::{
-    path::PathBuf,
-    sync::{Mutex, OnceLock, PoisonError},
-};
+use std::sync::{Mutex, OnceLock, PoisonError};
 #[cfg(any(snowball_backend, lindera_backend, icu_backend))]
 use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfkc};
 #[cfg(any(snowball_backend, lindera_backend, icu_backend))]
@@ -53,9 +51,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::char_offsets;
 #[cfg(any(lindera_backend, icu_backend))]
 use crate::normalize_punctuation;
-#[cfg(feature = "japanese-lindera")]
-use crate::types::JapaneseDictionaryKind;
-use crate::types::{Algorithm, Error, Token};
+use crate::types::{Algorithm, Error, JapaneseDictionaryKind, Token};
 
 #[cfg(lindera_backend)]
 enum DictionarySource {
@@ -99,6 +95,7 @@ macro_rules! lindera_language {
             }
 
             /// Returns this language's tokenizer, building it on first use.
+            #[allow(clippy::significant_drop_tightening)]
             pub fn tokenizer() -> Result<&'static Tokenizer, Error> {
                 if let Some(tokenizer) = TOKENIZER.get() {
                     return Ok(tokenizer);
@@ -138,12 +135,21 @@ static JAPANESE_EMBEDDED_KIND: Mutex<Option<JapaneseDictionaryKind>> = Mutex::ne
 /// [`Error::NoDictionary`].
 ///
 /// The last call wins, until the Japanese dictionary is loaded. Returns `true` if `kind` was
-/// applied.
-#[cfg(feature = "japanese-lindera")]
+/// applied, which never happens without the `japanese-lindera` feature.
+#[must_use]
+#[cfg_attr(not(feature = "japanese-lindera"), allow(clippy::missing_const_for_fn))]
 pub fn set_japanese_embedded_dictionary(kind: JapaneseDictionaryKind) -> bool {
-    japanese::configure(|_| {
-        *JAPANESE_EMBEDDED_KIND.lock().unwrap_or_else(PoisonError::into_inner) = Some(kind);
-    })
+    #[cfg(feature = "japanese-lindera")]
+    {
+        japanese::configure(|_| {
+            *JAPANESE_EMBEDDED_KIND.lock().unwrap_or_else(PoisonError::into_inner) = Some(kind);
+        })
+    }
+    #[cfg(not(feature = "japanese-lindera"))]
+    {
+        let _ = kind;
+        false
+    }
 }
 
 /// Resolves the embedded Japanese dictionary URI to fall back to: whichever kind
@@ -174,6 +180,34 @@ lindera_language!(chinese, Algorithm::Chinese, "embedded://cc-cedict");
 #[cfg(feature = "korean-lindera")]
 lindera_language!(korean, Algorithm::Korean, "embedded://ko-dic");
 
+/// Runs `set` on the dictionary source of `algorithm`, unless its tokenizer is built or it has no Lindera backend.
+#[cfg(lindera_backend)]
+fn configure(algorithm: Algorithm, set: impl FnOnce(&mut Option<DictionarySource>)) -> bool {
+    match algorithm {
+        #[cfg(feature = "japanese-lindera")]
+        Algorithm::Japanese => japanese::configure(set),
+        #[cfg(feature = "chinese-lindera")]
+        Algorithm::Chinese => chinese::configure(set),
+        #[cfg(feature = "korean-lindera")]
+        Algorithm::Korean => korean::configure(set),
+        _ => false,
+    }
+}
+
+/// Whether `algorithm` has a Lindera backend whose tokenizer isn't built yet.
+#[cfg(all(lindera_backend, feature = "lindera-bundle"))]
+fn is_configurable(algorithm: Algorithm) -> bool {
+    match algorithm {
+        #[cfg(feature = "japanese-lindera")]
+        Algorithm::Japanese => !japanese::is_loaded(),
+        #[cfg(feature = "chinese-lindera")]
+        Algorithm::Chinese => !chinese::is_loaded(),
+        #[cfg(feature = "korean-lindera")]
+        Algorithm::Korean => !korean::is_loaded(),
+        _ => false,
+    }
+}
+
 /// Sets the directory a CJK tokenizer loads its Lindera dictionary from at first use.
 ///
 /// `None` clears a previously set path. Without a path, the tokenizer falls back to its embedded
@@ -182,23 +216,30 @@ lindera_language!(korean, Algorithm::Korean, "embedded://ko-dic");
 ///
 /// The last call wins, until that language's dictionary is loaded (by its first successful
 /// [`crate::tokenize`] call), so a wrong path can be corrected. Returns `true` if `path` was applied.
-#[cfg(lindera_backend)]
+#[cfg_attr(
+    not(lindera_backend),
+    allow(
+        clippy::missing_const_for_fn,
+        clippy::must_use_candidate,
+        clippy::needless_pass_by_value
+    )
+)]
 pub fn set_dictionary_path(algorithm: Algorithm, path: Option<PathBuf>) -> bool {
-    let source = path.map(DictionarySource::Path);
-    match algorithm {
-        #[cfg(feature = "japanese-lindera")]
-        Algorithm::Japanese => japanese::configure(|current| *current = source),
-        #[cfg(feature = "chinese-lindera")]
-        Algorithm::Chinese => chinese::configure(|current| *current = source),
-        #[cfg(feature = "korean-lindera")]
-        Algorithm::Korean => korean::configure(|current| *current = source),
-        _ => false,
+    #[cfg(lindera_backend)]
+    {
+        let source = path.map(DictionarySource::Path);
+        configure(algorithm, |current| *current = source)
+    }
+    #[cfg(not(lindera_backend))]
+    {
+        let _ = (algorithm, path);
+        false
     }
 }
 
 /// The most a dictionary bundle may unpack to, which is well above the largest dictionary and stops a zip bomb.
 #[cfg(all(lindera_backend, feature = "lindera-bundle"))]
-const MAX_BUNDLE_BYTES: u64 = 2 << 30;
+const MAX_BUNDLE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 2 << 30 };
 
 #[cfg(all(lindera_backend, feature = "lindera-bundle"))]
 fn load_dictionary_bundle(algorithm: Algorithm, bytes: &[u8]) -> Result<Dictionary, Error> {
@@ -304,23 +345,30 @@ fn load_dictionary_bundle(algorithm: Algorithm, bytes: &[u8]) -> Result<Dictiona
 /// archive root or inside a subdirectory (such as official Lindera release archives).
 ///
 /// The last call wins until that language's dictionary is loaded (by its first successful [`crate::tokenize`] call).
-/// Returns `Ok(true)` if applied, or `Ok(false)` if `algorithm` has no Lindera backend or its dictionary is already
-/// loaded.
+/// Returns `Ok(true)` if applied, or `Ok(false)` if `algorithm` has no Lindera backend, its dictionary is already
+/// loaded, or the crate was built without `lindera-bundle`.
 ///
 /// # Errors
 /// Returns [`Error::NoDictionary`] if `bundle` is not a valid Lindera dictionary zip archive.
-#[cfg(all(lindera_backend, feature = "lindera-bundle"))]
+#[cfg_attr(
+    not(all(lindera_backend, feature = "lindera-bundle")),
+    allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)
+)]
 pub fn set_dictionary_bundle(algorithm: Algorithm, bundle: Option<&[u8]>) -> Result<bool, Error> {
-    let loaded = match algorithm {
-        #[cfg(feature = "japanese-lindera")]
-        Algorithm::Japanese if !japanese::is_loaded() => true,
-        #[cfg(feature = "chinese-lindera")]
-        Algorithm::Chinese if !chinese::is_loaded() => true,
-        #[cfg(feature = "korean-lindera")]
-        Algorithm::Korean if !korean::is_loaded() => true,
-        _ => false,
-    };
-    if !loaded {
+    #[cfg(all(lindera_backend, feature = "lindera-bundle"))]
+    {
+        apply_dictionary_bundle(algorithm, bundle)
+    }
+    #[cfg(not(all(lindera_backend, feature = "lindera-bundle")))]
+    {
+        let _ = (algorithm, bundle);
+        Ok(false)
+    }
+}
+
+#[cfg(all(lindera_backend, feature = "lindera-bundle"))]
+fn apply_dictionary_bundle(algorithm: Algorithm, bundle: Option<&[u8]>) -> Result<bool, Error> {
+    if !is_configurable(algorithm) {
         return Ok(false);
     }
 
@@ -328,15 +376,49 @@ pub fn set_dictionary_bundle(algorithm: Algorithm, bundle: Option<&[u8]>) -> Res
         .map(|bytes| load_dictionary_bundle(algorithm, bytes).map(DictionarySource::Loaded))
         .transpose()?;
 
-    Ok(match algorithm {
-        #[cfg(feature = "japanese-lindera")]
-        Algorithm::Japanese => japanese::configure(|current| *current = source),
-        #[cfg(feature = "chinese-lindera")]
-        Algorithm::Chinese => chinese::configure(|current| *current = source),
-        #[cfg(feature = "korean-lindera")]
-        Algorithm::Korean => korean::configure(|current| *current = source),
-        _ => false,
-    })
+    Ok(configure(algorithm, |current| *current = source))
+}
+
+/// Finds the byte offset of a char offset, walking on from the previous one. Offsets that go backwards start over.
+#[cfg(snowball_backend)]
+struct CharCursor<'a> {
+    text: &'a str,
+    chars: usize,
+    byte: usize,
+}
+
+#[cfg(snowball_backend)]
+impl<'a> CharCursor<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self { text, chars: 0, byte: 0 }
+    }
+
+    fn byte_at(&mut self, chars: usize) -> usize {
+        if chars < self.chars {
+            (self.chars, self.byte) = (0, 0);
+        }
+
+        self.byte += self.text[self.byte..]
+            .chars()
+            .take(chars - self.chars)
+            .map(char::len_utf8)
+            .sum::<usize>();
+        self.chars = chars;
+        self.byte
+    }
+}
+
+/// A stretch of the normalized text and the original bytes it came from.
+#[cfg(any(snowball_backend, lindera_backend, icu_backend))]
+#[derive(Clone, Copy)]
+struct Segment {
+    /// Byte offsets in the normalized text and in the original where the segment starts. It ends where the next one
+    /// starts.
+    at: usize,
+    start: usize,
+    /// Whether normalization changed the bytes. A changed segment is one grapheme, but an unchanged one is a run of
+    /// them, since its offsets map one to one.
+    changed: bool,
 }
 
 /// Text normalized for a segmenter, able to map its byte ranges back onto the original.
@@ -344,8 +426,8 @@ pub fn set_dictionary_bundle(algorithm: Algorithm, bundle: Option<&[u8]>) -> Res
 pub struct Normalized<'a> {
     original: &'a str,
     pub text: Cow<'a, str>,
-    /// Byte offsets in `text` and `original` where each grapheme starts. Empty if `text` is the original.
-    starts: Vec<(usize, usize)>,
+    /// Empty if `text` is the original.
+    segments: Vec<Segment>,
 }
 
 #[cfg(any(snowball_backend, lindera_backend, icu_backend))]
@@ -364,12 +446,12 @@ impl<'a> Normalized<'a> {
             return Self {
                 original,
                 text: Cow::Borrowed(original),
-                starts: Vec::new(),
+                segments: Vec::new(),
             };
         }
 
         let mut text = String::with_capacity(original.len());
-        let mut starts = Vec::with_capacity(original.len() / 3);
+        let mut segments: Vec<Segment> = Vec::new();
 
         // Normalization combines across graphemes only for half-width Hangul `L + V` pairs; otherwise each maps back on its own.
         let mut graphemes = original.grapheme_indices(true).peekable();
@@ -382,6 +464,7 @@ impl<'a> Normalized<'a> {
                 graphemes.next();
                 grapheme = &original[start..start + grapheme.len() + next.len()];
             }
+            let end = start + grapheme.len();
 
             let am = if compatibility {
                 None
@@ -391,16 +474,16 @@ impl<'a> Normalized<'a> {
             let (at, span_start) = am.map_or((text.len(), start), |(_, _, back)| {
                 (text.len() - (back - 3), start - back)
             });
-            if starts.last().is_none_or(|&(prev_at, _)| prev_at < at) {
-                starts.push((at, span_start));
-            }
 
             if let Some((am, rest, _)) = am {
                 text.push(am);
                 grapheme = rest;
             }
 
-            if !compatibility && !grapheme.chars().any(is_width_form) {
+            if grapheme.len() == 1 {
+                // ASCII, which both forms leave as it is.
+                text.push_str(grapheme);
+            } else if !compatibility && !grapheme.chars().any(is_width_form) {
                 text.extend(grapheme.nfc());
             } else if grapheme.starts_with(|c| matches!(c, '\u{3130}'..='\u{318F}')) {
                 // NFKC turns standalone Hangul letters (`ㅋㅋ`) into joining ones, which dictionaries don't list.
@@ -408,42 +491,53 @@ impl<'a> Normalized<'a> {
             } else {
                 text.extend(grapheme.nfkc());
             }
+
+            let changed = text.as_bytes()[at..] != original.as_bytes()[span_start..end];
+            match segments.last_mut() {
+                // The grapheme normalized to nothing, or the `am` took the place of the previous one.
+                Some(last) if last.at == at => {
+                    last.changed = text.as_bytes()[at..] != original.as_bytes()[last.start..end];
+                }
+                Some(last) if !changed && !last.changed => {}
+                _ => segments.push(Segment {
+                    at,
+                    start: span_start,
+                    changed,
+                }),
+            }
         }
 
         Self {
             original,
             text: Cow::Owned(text),
-            starts,
+            segments,
         }
     }
 
     /// The bytes of the original text that the non-empty `range` of the normalized text came from.
     fn source_range(&self, range: Range<usize>) -> Range<usize> {
-        if self.starts.is_empty() {
+        if self.segments.is_empty() {
             return range;
         }
 
-        // The grapheme at `index`: its bytes in the original, and whether normalization left them as they were.
+        // The segment at `index`: its bytes in the original, and whether normalization left them as they were.
         let grapheme = |index: usize| {
-            let (at, start) = self.starts[index];
-            let (next_at, end) = self
-                .starts
-                .get(index + 1)
-                .map_or((self.text.len(), self.original.len()), |&next| next);
+            let Segment { at, start, changed } = self.segments[index];
+            let end = self.segments.get(index + 1).map_or(self.original.len(), |next| next.start);
 
-            (at, start..end, self.text[at..next_at] == self.original[start..end])
+            (at, start..end, !changed)
         };
 
         // The first grapheme starts at 0, so at least one precedes any offset. Offsets inside an unchanged
         // grapheme map exactly, since segmenters may split it, others widen to the whole grapheme.
-        let (at, source, unchanged) = grapheme(self.starts.partition_point(|&(at, _)| at <= range.start) - 1);
+        let (at, source, unchanged) = grapheme(self.segments.partition_point(|segment| segment.at <= range.start) - 1);
         let start = if unchanged {
             source.start + (range.start - at)
         } else {
             source.start
         };
 
-        let (at, source, unchanged) = grapheme(self.starts.partition_point(|&(at, _)| at < range.end) - 1);
+        let (at, source, unchanged) = grapheme(self.segments.partition_point(|segment| segment.at < range.end) - 1);
         let end = if unchanged {
             source.start + (range.end - at)
         } else {
@@ -456,21 +550,16 @@ impl<'a> Normalized<'a> {
     /// Moves `tokens`, positioned in chars of the normalized text with ascending starts, onto the original text.
     #[cfg(snowball_backend)]
     pub fn remap(&self, tokens: &mut [Token]) {
-        if self.starts.is_empty() {
+        if self.segments.is_empty() {
             return;
         }
 
-        let char_bytes: Vec<usize> = self
-            .text
-            .char_indices()
-            .map(|(at, _)| at)
-            .chain([self.text.len()])
-            .collect();
+        let (mut from, mut to) = (CharCursor::new(&self.text), CharCursor::new(&self.text));
         let mut char_offset = char_offsets(self.original);
 
         for token in tokens {
             let start = token.start as usize;
-            let source = self.source_range(char_bytes[start]..char_bytes[start + token.len as usize]);
+            let source = self.source_range(from.byte_at(start)..to.byte_at(start + token.len as usize));
             token.start = char_offset(source.start);
             token.len = self.original[source].chars().count() as u32;
         }
@@ -589,6 +678,16 @@ fn lindera_tokens(
 /// Dispatches to whichever CJK tokenizer backend is compiled in for `algorithm`. Each match
 /// arm is individually feature-gated, so a language with no backend enabled simply falls
 /// through to the catch-all [`Error::NoTokenizer`].
+#[cfg_attr(
+    not(any(
+        feature = "chinese-lindera",
+        feature = "chinese-icu",
+        feature = "japanese-lindera",
+        feature = "japanese-icu",
+        feature = "korean-lindera"
+    )),
+    allow(unused_variables, clippy::missing_const_for_fn)
+)]
 pub fn tokenize_cjk(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Result<Vec<Token>, Error> {
     match algorithm {
         #[cfg(feature = "chinese-lindera")]
@@ -608,7 +707,7 @@ pub fn tokenize_cjk(text: &str, algorithm: Algorithm, case_sensitive: bool) -> R
     }
 }
 
-/// Keeps only word-like segments (letters, numbers, ideographs), dropping spaces and punctuation.
+/// Keeps only segments with a letter or number, dropping spaces and punctuation.
 /// See [`Normalized::new`] for `compatibility`.
 #[cfg(icu_backend)]
 pub fn tokenize_icu(text: &str, compatibility: bool, case_sensitive: bool) -> Vec<Token> {
@@ -619,16 +718,18 @@ pub fn tokenize_icu(text: &str, compatibility: bool, case_sensitive: bool) -> Ve
     let mut previous_end = 0;
 
     normalized.tokens(
-        SEGMENTER
-            .segment_str(&normalized.text)
-            .iter_with_word_type()
-            .filter_map(|(end, word_type)| {
-                let start = std::mem::replace(&mut previous_end, end);
+        SEGMENTER.segment_str(&normalized.text).filter_map(|end| {
+            let start = std::mem::replace(&mut previous_end, end);
 
-                // The segmenter counts underscores and the like as words.
-                (word_type.is_word_like() && normalized.text[start..end].chars().any(char::is_alphanumeric))
-                    .then_some((start..end, None))
-            }),
+            // Not the segmenter's word type, which is missing on many words that end in a combining mark.
+            normalized.text[start..end]
+                .chars()
+                .any(char::is_alphanumeric)
+                .then_some((start..end, None))
+        }),
         !case_sensitive,
     )
 }
+
+#[cfg(all(test, lindera_backend, feature = "lindera-bundle"))]
+mod tests;

@@ -22,15 +22,8 @@ mod snowball;
 mod types;
 
 pub use matcher::{find_all_matches, find_match};
-#[cfg(all(lindera_backend, feature = "lindera-bundle"))]
-pub use segmenter::set_dictionary_bundle;
-#[cfg(lindera_backend)]
-pub use segmenter::set_dictionary_path;
-#[cfg(feature = "japanese-lindera")]
-pub use segmenter::set_japanese_embedded_dictionary;
-#[cfg(feature = "japanese-lindera")]
-pub use types::JapaneseDictionaryKind;
-pub use types::{Algorithm, Error, MatchMode, MatchResult, Token, UnknownAlgorithm};
+pub use segmenter::{set_dictionary_bundle, set_dictionary_path, set_japanese_embedded_dictionary};
+pub use types::{Algorithm, Error, JapaneseDictionaryKind, MatchMode, MatchResult, Token, UnknownAlgorithm};
 
 /// Converts ascending byte offsets in `text` to char offsets, counting each part of `text` only once.
 #[cfg(any(snowball_backend, lindera_backend, icu_backend))]
@@ -51,6 +44,20 @@ pub(crate) const fn normalize_punctuation(c: char) -> char {
         '\u{201C}'..='\u{201F}' => '"',
         '\u{2018}'..='\u{201B}' | '\u{02BC}' | '\u{05F3}' => '\'',
         _ => c,
+    }
+}
+
+/// Quotes `input` for an error message, cutting it after 64 characters. Shared by the bindings.
+#[doc(hidden)]
+#[must_use]
+pub fn preview_for_error(input: &str) -> String {
+    const MAX_CHARS: usize = 64;
+    let mut chars = input.chars();
+    let prefix: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix:?}...")
+    } else {
+        format!("{input:?}")
     }
 }
 

@@ -101,6 +101,82 @@ fn tokenize(py: Python<'_>, text: &str, value: i8, case_sensitive: bool) -> PyRe
         .map_err(|error| error_into_python(py, error))
 }
 
+/// Tokens copied out of Python once, to search them for many needles without copying them on every call.
+#[pyclass(frozen, module = "language_tokenizer._native")]
+struct Haystack {
+    tokens: Vec<core::Token>,
+}
+
+#[pymethods]
+impl Haystack {
+    #[new]
+    fn new(py: Python<'_>, tokens: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            tokens: extract_tokens(py, tokens)?,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_matches(
+        &self,
+        py: Python<'_>,
+        needle: &Bound<'_, PyAny>,
+        value: i8,
+        kind: u8,
+        threshold: f64,
+        permissive: bool,
+        all: bool,
+    ) -> PyResult<Vec<MatchData>> {
+        search(py, &self.tokens, needle, value, kind, threshold, permissive, all)
+    }
+}
+
+fn match_mode(kind: u8, threshold: f64) -> PyResult<core::MatchMode> {
+    match kind {
+        0 => Ok(core::MatchMode::Exact),
+        1 => Ok(core::MatchMode::Fuzzy { threshold }),
+        2 => Ok(core::MatchMode::Both { threshold }),
+        _ => Err(PyValueError::new_err("invalid match mode")),
+    }?
+    .validate()
+    .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+/// Raises `ValueError` if `kind` and `threshold` don't make a valid match mode.
+#[pyfunction]
+fn check_match_mode(kind: u8, threshold: f64) -> PyResult<()> {
+    match_mode(kind, threshold).map(drop)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search(
+    py: Python<'_>,
+    haystack: &[core::Token],
+    needle: &Bound<'_, PyAny>,
+    value: i8,
+    kind: u8,
+    threshold: f64,
+    permissive: bool,
+    all: bool,
+) -> PyResult<Vec<MatchData>> {
+    let algorithm = algorithm(py, value)?;
+    let mode = match_mode(kind, threshold)?;
+    let needle = extract_tokens(py, needle)?;
+    Ok(py.detach(|| {
+        if all {
+            core::find_all_matches(haystack, &needle, algorithm, mode, permissive)
+                .into_iter()
+                .map(matched)
+                .collect()
+        } else {
+            core::find_match(haystack, &needle, algorithm, mode, permissive)
+                .into_iter()
+                .map(matched)
+                .collect()
+        }
+    }))
+}
+
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 fn find_matches(
@@ -113,95 +189,35 @@ fn find_matches(
     permissive: bool,
     all: bool,
 ) -> PyResult<Vec<MatchData>> {
-    let algorithm = algorithm(py, value)?;
-    if kind != 0 && (!threshold.is_finite() || !(0.0..=1.0).contains(&threshold)) {
-        return Err(PyValueError::new_err("threshold must be a finite number in [0, 1]"));
-    }
-    let mode = match kind {
-        0 => core::MatchMode::Exact,
-        1 => core::MatchMode::Fuzzy { threshold },
-        2 => core::MatchMode::Both { threshold },
-        _ => return Err(PyValueError::new_err("invalid match mode")),
-    };
     let haystack = extract_tokens(py, haystack)?;
-    let needle = extract_tokens(py, needle)?;
-    Ok(py.detach(|| {
-        if all {
-            core::find_all_matches(&haystack, &needle, algorithm, mode, permissive)
-                .into_iter()
-                .map(matched)
-                .collect()
-        } else {
-            core::find_match(&haystack, &needle, algorithm, mode, permissive)
-                .into_iter()
-                .map(matched)
-                .collect()
-        }
-    }))
+    search(py, &haystack, needle, value, kind, threshold, permissive, all)
 }
 
 #[pyfunction]
 #[pyo3(signature = (value, path))]
 fn set_dictionary_path(py: Python<'_>, value: i8, path: Option<PathBuf>) -> PyResult<bool> {
     let algorithm = algorithm(py, value)?;
-    #[cfg(any(
-        feature = "japanese-lindera",
-        feature = "chinese-lindera",
-        feature = "korean-lindera"
-    ))]
-    return Ok(py.detach(|| core::set_dictionary_path(algorithm, path)));
-    #[cfg(not(any(
-        feature = "japanese-lindera",
-        feature = "chinese-lindera",
-        feature = "korean-lindera"
-    )))]
-    Ok(false)
+    Ok(py.detach(|| core::set_dictionary_path(algorithm, path)))
 }
 
 #[pyfunction]
 #[pyo3(signature = (value, bundle))]
 fn set_dictionary_bundle(py: Python<'_>, value: i8, bundle: Option<&Bound<'_, PyBytes>>) -> PyResult<bool> {
     let algorithm = algorithm(py, value)?;
-    #[cfg(all(
-        feature = "lindera-bundle",
-        any(
-            feature = "japanese-lindera",
-            feature = "chinese-lindera",
-            feature = "korean-lindera"
-        )
-    ))]
-    {
-        let bytes = bundle.map(pyo3::types::PyBytesMethods::as_bytes);
-        py.detach(|| core::set_dictionary_bundle(algorithm, bytes))
-            .map_err(|error| error_into_python(py, error))
-    }
-    #[cfg(not(all(
-        feature = "lindera-bundle",
-        any(
-            feature = "japanese-lindera",
-            feature = "chinese-lindera",
-            feature = "korean-lindera"
-        )
-    )))]
-    Ok(false)
+    let bytes = bundle.map(pyo3::types::PyBytesMethods::as_bytes);
+    py.detach(|| core::set_dictionary_bundle(algorithm, bytes))
+        .map_err(|error| error_into_python(py, error))
 }
 
 #[pyfunction]
 fn set_japanese_embedded_dictionary(py: Python<'_>, kind: u8) -> PyResult<bool> {
-    if kind > 2 {
-        return Err(PyValueError::new_err("invalid Japanese dictionary kind"));
-    }
-    #[cfg(feature = "japanese-lindera")]
-    {
-        let kind = match kind {
-            0 => core::JapaneseDictionaryKind::Ipadic,
-            1 => core::JapaneseDictionaryKind::IpadicNeologd,
-            _ => core::JapaneseDictionaryKind::Unidic,
-        };
-        Ok(py.detach(|| core::set_japanese_embedded_dictionary(kind)))
-    }
-    #[cfg(not(feature = "japanese-lindera"))]
-    Ok(false)
+    let kind = match kind {
+        0 => core::JapaneseDictionaryKind::Ipadic,
+        1 => core::JapaneseDictionaryKind::IpadicNeologd,
+        2 => core::JapaneseDictionaryKind::Unidic,
+        _ => return Err(PyValueError::new_err("invalid Japanese dictionary kind")),
+    };
+    Ok(py.detach(|| core::set_japanese_embedded_dictionary(kind)))
 }
 
 #[pymodule(name = "_native")]
@@ -211,9 +227,11 @@ fn native(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("NoTokenizerError", py.get_type::<NoTokenizerError>())?;
     module.add("NoDictionaryError", py.get_type::<NoDictionaryError>())?;
     module.add("UnknownAlgorithm", py.get_type::<UnknownAlgorithm>())?;
+    module.add_class::<Haystack>()?;
     module.add_function(wrap_pyfunction!(algorithms, module)?)?;
     module.add_function(wrap_pyfunction!(tokenize, module)?)?;
     module.add_function(wrap_pyfunction!(find_matches, module)?)?;
+    module.add_function(wrap_pyfunction!(check_match_mode, module)?)?;
     module.add_function(wrap_pyfunction!(set_dictionary_path, module)?)?;
     module.add_function(wrap_pyfunction!(set_dictionary_bundle, module)?)?;
     module.add_function(wrap_pyfunction!(set_japanese_embedded_dictionary, module)?)?;

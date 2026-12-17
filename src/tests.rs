@@ -1,4 +1,4 @@
-use super::snowball::MAX_STEMMED_BYTES;
+use super::snowball::{MAX_STEMMED_BYTES, NAMES};
 use super::{Algorithm, normalize_punctuation, tokenize};
 
 #[test]
@@ -28,4 +28,14 @@ fn overlong_words_are_not_stemmed() {
         .map(|token| token.text)
         .collect();
     assert_eq!(texts, [word]);
+}
+
+#[test]
+fn snowball_names_follow_the_algorithm_order() {
+    for (index, name) in NAMES.iter().enumerate() {
+        let algorithm = Algorithm::try_from(index as i8).unwrap();
+        assert!(algorithm.is_snowball());
+        assert_eq!(name.replace('_', ""), algorithm.name().to_ascii_lowercase());
+    }
+    assert!(!Algorithm::try_from(NAMES.len() as i8).unwrap().is_snowball());
 }

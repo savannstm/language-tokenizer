@@ -28,7 +28,7 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 
 ### Find matches in the original text
 
-`tokenize` returns tokens for `findMatch` and `findAllMatches`. Match offsets count Unicode code points. Slice `Array.from(text)` to recover the original span. Missing dictionaries and invalid thresholds throw errors.
+`tokenize` returns tokens for `findMatch` and `findAllMatches`. Match offsets count Unicode code points. Slice `Array.from(text)` to recover the original span. To search one text for many needles, wrap its tokens in `new Haystack(tokens)` and call its `findMatch` and `findAllMatches`, which skip copying the tokens on every call. Missing dictionaries and invalid thresholds throw errors.
 
 Use the same algorithm for the query and the text. See [finding every match](examples/basic.mjs).
 
