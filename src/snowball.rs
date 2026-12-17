@@ -554,7 +554,11 @@ fn stem_esperanto(
     }
 
     let text = stem_text(env, bare, lowercased, Algorithm::Esperanto, case_sensitive);
-    if case_sensitive && all_caps { text.to_uppercase() } else { text }
+    if case_sensitive && all_caps {
+        text.to_uppercase()
+    } else {
+        text
+    }
 }
 
 /// Longer words are kept unstemmed.
@@ -699,7 +703,15 @@ fn tokenize_with(env: &mut Stemmer, text: &str, algorithm: Algorithm, case_sensi
             let token_text = if let Some(elision) = elision {
                 let after_l =
                     matches!(trimmed, "l" | "L") && text[trimmed_start + trimmed.len()..].starts_with(is_apostrophe);
-                stem_esperanto(env, part, &normalized, elision, after_l, &mut lowercased, case_sensitive)
+                stem_esperanto(
+                    env,
+                    part,
+                    &normalized,
+                    elision,
+                    after_l,
+                    &mut lowercased,
+                    case_sensitive,
+                )
             } else {
                 lowercase_into(part, algorithm, &mut lowercased);
                 stem_text(env, part, &mut lowercased, algorithm, case_sensitive)

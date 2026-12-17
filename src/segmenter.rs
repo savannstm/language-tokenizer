@@ -390,7 +390,11 @@ struct CharCursor<'a> {
 #[cfg(snowball_backend)]
 impl<'a> CharCursor<'a> {
     const fn new(text: &'a str) -> Self {
-        Self { text, chars: 0, byte: 0 }
+        Self {
+            text,
+            chars: 0,
+            byte: 0,
+        }
     }
 
     fn byte_at(&mut self, chars: usize) -> usize {
@@ -523,7 +527,10 @@ impl<'a> Normalized<'a> {
         // The segment at `index`: its bytes in the original, and whether normalization left them as they were.
         let grapheme = |index: usize| {
             let Segment { at, start, changed } = self.segments[index];
-            let end = self.segments.get(index + 1).map_or(self.original.len(), |next| next.start);
+            let end = self
+                .segments
+                .get(index + 1)
+                .map_or(self.original.len(), |next| next.start);
 
             (at, start..end, !changed)
         };
