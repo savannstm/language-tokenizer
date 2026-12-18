@@ -20,8 +20,6 @@ exclude = [
     "/capi",
     "/python",
     "/wasm",
-    "/examples",
-    "/tests",
     "/CHANGELOG.md",
     "/rustfmt.toml",
     "/3rdparty/snowball/.github",
