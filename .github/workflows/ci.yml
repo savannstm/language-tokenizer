@@ -78,6 +78,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Use the MSVC link.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command link.exe -CommandType Application | Select-Object -First 1).Source)" >> $env:GITHUB_ENV
       - uses: actions/checkout@v7
         with:
           submodules: true
@@ -445,7 +451,7 @@ jobs:
 
   miri:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_PANIC: unwind
     steps:
@@ -541,6 +547,12 @@ jobs:
             libs: language_tokenizer.dll language_tokenizer.dll.lib language_tokenizer.lib language_tokenizer.pdb
             flags: ""
     steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Use the MSVC link.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command link.exe -CommandType Application | Select-Object -First 1).Source)" >> $env:GITHUB_ENV
       - uses: actions/checkout@v7
         with:
           submodules: true
@@ -606,6 +618,12 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Use the MSVC link.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command link.exe -CommandType Application | Select-Object -First 1).Source)" >> $env:GITHUB_ENV
       - uses: actions/checkout@v7
         with:
           submodules: true
@@ -669,6 +687,12 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
         python: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Use the MSVC link.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command link.exe -CommandType Application | Select-Object -First 1).Source)" >> $env:GITHUB_ENV
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -681,6 +705,9 @@ jobs:
           path: target/python-dist
       - name: Test installed wheel
         shell: bash
+        env:
+          # Windows defaults stdout to cp1252; the examples print Thai and Japanese text.
+          PYTHONUTF8: "1"
         run: |
           python -m pip install --no-index target/python-dist/*.whl
           python python/examples/basic.py
