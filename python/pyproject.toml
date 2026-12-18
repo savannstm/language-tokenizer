@@ -15,4 +15,3 @@ license-files = ["LICENSE.txt", "SNOWBALL-LICENSE"]
 python-source = "bindings"
 module-name = "language_tokenizer._native"
 profile = "python-dist"
-locked = true
