@@ -101,6 +101,29 @@ fn tokenize(py: Python<'_>, text: &str, value: i8, case_sensitive: bool) -> PyRe
         .map_err(|error| error_into_python(py, error))
 }
 
+type CountData = (usize, usize, usize, usize, usize);
+
+#[pyfunction]
+fn count(py: Python<'_>, text: &str, value: i8, dictionary: bool) -> PyResult<CountData> {
+    let algorithm = algorithm(py, value)?;
+    #[cfg(feature = "count")]
+    {
+        let mode = if dictionary {
+            core::CjkMode::Dictionary
+        } else {
+            core::CjkMode::Office
+        };
+        py.detach(|| core::count(text, algorithm, mode))
+            .map(|c| (c.words, c.chars, c.chars_no_spaces, c.sentences, c.paragraphs))
+            .map_err(|error| error_into_python(py, error))
+    }
+    #[cfg(not(feature = "count"))]
+    {
+        let _ = (text, dictionary);
+        Err(error_into_python(py, core::Error::NoTokenizer(algorithm)))
+    }
+}
+
 /// Tokens copied out of Python once, to search them for many needles without copying them on every call.
 #[pyclass(frozen, module = "language_tokenizer._native")]
 struct Haystack {
@@ -230,6 +253,7 @@ fn native(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Haystack>()?;
     module.add_function(wrap_pyfunction!(algorithms, module)?)?;
     module.add_function(wrap_pyfunction!(tokenize, module)?)?;
+    module.add_function(wrap_pyfunction!(count, module)?)?;
     module.add_function(wrap_pyfunction!(find_matches, module)?)?;
     module.add_function(wrap_pyfunction!(check_match_mode, module)?)?;
     module.add_function(wrap_pyfunction!(set_dictionary_path, module)?)?;

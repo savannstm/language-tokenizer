@@ -33,6 +33,7 @@ No tokenizer is enabled by default.
 | `chinese-lindera-embed`, `korean-lindera-embed` | CC-CEDICT or ko-dic inside the binary. |
 | `lindera-bundle` | `set_dictionary_bundle`, which loads a zipped dictionary from memory. |
 | `full` | `snowball`, the three `*-lindera` features and `southeast-asian`, with nothing embedded. |
+| `count` | `count`: word, character, sentence and paragraph counts. |
 | `serde` | Serialization for the public types. |
 
 `lindera` and `icu` are the base features of those above and add no tokenizer alone.
@@ -82,6 +83,12 @@ Every tokenizer drops standalone punctuation and spaces and normalizes Unicode, 
 
 Snowball tokenizers split elided words off the word they are attached to, each with its own position: French `l'homme` and `jusqu'à`, Italian `dell'arte` and `mezz'ora`, Catalan `d'aigua`, Portuguese `d'água`, Yiddish `כ'האָב`. The elided part is stemmed like any word, so `quest'anno` matches `questo anno`. Italian `E'` reads as `È`, and Catalan `l•l` as `l·l`. A dotted capital `İ` lowercases to a plain `i` in every language, so `İstanbul` matches `Istanbul`.
 
+### Counting
+
+`count` reports the words, characters (with and without spaces), sentences and paragraphs of the original text, without stemming. Characters are Unicode grapheme clusters, line breaks are not characters, and a word with an apostrophe (`l'homme`, `don't`) is one word.
+
+With `CjkMode::Office` (the default) words are counted as in Word and `LibreOffice`: text is split at spaces, line breaks and en and em dashes, so `e-mail`, `U.S.A.`, `555-1234`, `https://example.com` and a lone `&` are one word each, and every Han character, kana and CJK punctuation mark is a word of its own. Hangul is split at spaces, where `LibreOffice` counts each syllable. Thai, Lao, Khmer and Burmese (`southeast-asian`) use ICU dictionary segmentation, where `LibreOffice` counts each letter. With `CjkMode::Dictionary`, Chinese, Japanese and Korean use the Lindera or ICU segmentation described above, which also splits `don't` in Lindera. The counts of `tests/support/count_corpus.json` match `LibreOffice` apart from these cases (see [Test guide](./tests/README.md)).
+
 ### Known limitations
 
 These come from the upstream stemmers, dictionaries and segmenters, not from this crate's normalization:
@@ -94,8 +101,10 @@ These come from the upstream stemmers, dictionaries and segmenters, not from thi
 - **ICU Japanese** splits inflected words into single characters (`飲んだ` becomes `飲`, `ん`, `だ`), so prefer Lindera for Japanese.
 - **ICU Southeast Asian** dictionaries keep some compounds whole: Lao `ສະບາຍດີ` and `ຂອບໃຈ`, Thai `เชียงใหม่` and Burmese `မြန်မာဘာသာ` are one token each, while Thai `เรียนรู้` is two. Burmese text in the legacy Zawgyi encoding isn't recognized.
 - **Lindera IPADIC** splits some loanwords (`スマートフォン` becomes `スマート` and `フォン`).
+- **Lindera `UniDic`** splits Latin words and numbers that it doesn't list into single characters (`Rust` becomes `R`, `u`, `s` and `t`, `3.14` becomes `3`, `1` and `4`), so prefer IPADIC or ICU for text with many of them.
 - **Lindera CC-CEDICT** doesn't fold simplified and traditional characters (`天安门` and `天安門` differ), and misreads some ambiguous runs (`研究生命起源` becomes `研究生`, `命`, `起源`).
 - **Lindera ko-dic** tokens are surface forms, not lemmas: `갔다` (`갔`, `다`), `갑니다` and `가다` (`가`, `다`) don't match each other.
+- **Counting** doesn't match `LibreOffice` on three kinds of text: Hangul (a word per space, not per syllable), Thai, Lao, Khmer and Burmese (dictionary words with `southeast-asian`, a letter each in `LibreOffice`, and one word per space without it) and half-width kana with a voicing mark (`ｶﾞ`, one word). Chinese and Japanese words are single characters in `CjkMode::Office`, not dictionary words, and Lindera splits `don't` in `CjkMode::Dictionary`. Characters without spaces and sentences are not compared, since `LibreOffice` doesn't report them, and a sentence is an UAX #29 sentence, so `Dr. Smith` may be two. Empty paragraphs are not counted, but `LibreOffice` counts them.
 - **UAX #29** word segmentation splits hyphenated words (`e-mail` becomes `e` and `mail`) and keeps dotted abbreviations whole (`U.S.A.` and `USA` differ).
 
 ### Dictionaries

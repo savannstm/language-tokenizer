@@ -17,12 +17,14 @@ crate-type = ["cdylib"]
 [features]
 default = ["full", "lindera-bundle"]
 full = [
+    "count",
     "southeast-asian",
     "snowball",
     "japanese-lindera",
     "chinese-lindera",
     "korean-lindera",
 ]
+count = ["language-tokenizer-core/count"]
 snowball = ["language-tokenizer-core/snowball"]
 system-snowball = ["language-tokenizer-core/system-snowball"]
 lindera = ["language-tokenizer-core/lindera"]

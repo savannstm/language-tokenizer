@@ -24,6 +24,14 @@ export interface MatchResult {
     len: number;
     score?: number;
 }
+
+export interface Counts {
+    words: number;
+    chars: number;
+    charsNoSpaces: number;
+    sentences: number;
+    paragraphs: number;
+}
 "#;
 
 /// Language / tokenization algorithm identifier exposed to JavaScript and TypeScript.
@@ -88,6 +96,17 @@ pub enum WasmJapaneseDictionaryKind {
     Ipadic = 0,
     IpadicNeologd = 1,
     Unidic = 2,
+}
+
+/// How `count` counts Chinese, Japanese and Korean words.
+#[wasm_bindgen(js_name = CjkMode)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WasmCjkMode {
+    /// Every Han character, hiragana and katakana is one word, like in Word and `LibreOffice`.
+    Office = 0,
+    /// Words come from the dictionary or ICU backend of the algorithm.
+    Dictionary = 1,
 }
 
 /// Token matching strategy selector.
@@ -401,6 +420,47 @@ pub fn is_cjk_algorithm(algorithm: WasmAlgorithm) -> bool {
 #[must_use]
 pub fn is_southeast_asian_algorithm(algorithm: WasmAlgorithm) -> bool {
     to_algorithm(algorithm).is_southeast_asian()
+}
+
+/// Counts the words, characters, sentences and paragraphs of `text`, split by `algorithm`.
+///
+/// # Errors
+/// Returns a JS error if the `count` feature, or the backend `algorithm` and `cjkMode` need, is not compiled in, or
+/// a dictionary is missing.
+#[wasm_bindgen(js_name = count, unchecked_return_type = "Counts")]
+#[allow(clippy::cast_precision_loss)] // A count of a string that fits in wasm memory is far below 2^53.
+pub fn count(text: &str, algorithm: WasmAlgorithm, cjk_mode: WasmCjkMode) -> Result<Object, JsError> {
+    #[cfg(feature = "count")]
+    {
+        let counts = language_tokenizer::count(
+            text,
+            to_algorithm(algorithm),
+            match cjk_mode {
+                WasmCjkMode::Office => language_tokenizer::CjkMode::Office,
+                WasmCjkMode::Dictionary => language_tokenizer::CjkMode::Dictionary,
+            },
+        )
+        .map_err(|err| JsError::new(&err.to_string()))?;
+
+        let obj = Object::new();
+        for (key, value) in [
+            ("words", counts.words),
+            ("chars", counts.chars),
+            ("charsNoSpaces", counts.chars_no_spaces),
+            ("sentences", counts.sentences),
+            ("paragraphs", counts.paragraphs),
+        ] {
+            let _ = Reflect::set(&obj, &JsValue::from_str(key), &JsValue::from_f64(value as f64));
+        }
+        Ok(obj)
+    }
+    #[cfg(not(feature = "count"))]
+    {
+        let _ = (text, cjk_mode);
+        Err(JsError::new(
+            &language_tokenizer::Error::NoTokenizer(to_algorithm(algorithm)).to_string(),
+        ))
+    }
 }
 
 /// Selects which embedded Japanese dictionary to fall back to.

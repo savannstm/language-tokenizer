@@ -61,6 +61,48 @@ fn tokenize_validates_inputs() {
     assert_eq!(lt_last_error_code(), LtErrorCode::NoTokenizer);
 }
 
+#[cfg(feature = "count")]
+#[test]
+fn count_validates_inputs_and_counts() {
+    let mut counts = LtCounts::default();
+    assert!(!unsafe { lt_count(c"hi".as_ptr(), 2, 99, LT_CJK_MODE_OFFICE, &raw mut counts) });
+    assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+    assert!(!unsafe { lt_count(c"hi".as_ptr(), 2, LT_ALGORITHM_NONE, 7, &raw mut counts) });
+    assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+    assert!(!unsafe {
+        lt_count(
+            c"hi".as_ptr(),
+            2,
+            LT_ALGORITHM_NONE,
+            LT_CJK_MODE_OFFICE,
+            ptr::null_mut(),
+        )
+    });
+    assert_eq!(lt_last_error_code(), LtErrorCode::InvalidArgument);
+
+    let text = c"Don't stop. It's l'homme!";
+    assert!(unsafe {
+        lt_count(
+            text.as_ptr(),
+            LT_NUL_TERMINATED,
+            LT_ALGORITHM_NONE,
+            LT_CJK_MODE_OFFICE,
+            &raw mut counts,
+        )
+    });
+    assert_eq!(lt_last_error_code(), LtErrorCode::Ok);
+    assert_eq!(
+        (
+            counts.words,
+            counts.chars,
+            counts.chars_no_spaces,
+            counts.sentences,
+            counts.paragraphs
+        ),
+        (4, 25, 22, 2, 1)
+    );
+}
+
 #[test]
 fn algorithm_constants_name_their_variants() {
     macro_rules! check {

@@ -4,7 +4,7 @@ WebAssembly bindings for [`language-tokenizer`](..).
 
 ## Installation
 
-For browsers, extract `language-tokenizer-wasm.tar.gz` from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest) into `wasm/pkg/`. To build either target from the repository root, use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
+For browsers, extract `language-tokenizer-web-wasm32-unknown-unknown.tar.gz` from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest) into `wasm/pkg/`. To build either target from the repository root, use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
 
 ```sh
 wasm-pack build wasm --release --target web
@@ -31,6 +31,10 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 `tokenize` returns tokens for `findMatch` and `findAllMatches`. Match offsets count Unicode code points. Slice `Array.from(text)` to recover the original span. To search one text for many needles, wrap its tokens in `new Haystack(tokens)` and call its `findMatch` and `findAllMatches`, which skip copying the tokens on every call. Missing dictionaries and invalid thresholds throw errors.
 
 Use the same algorithm for the query and the text. See [finding every match](examples/basic.mjs).
+
+### Count words and characters
+
+`count(text, algorithm, cjkMode)` returns `{ words, chars, charsNoSpaces, sentences, paragraphs }`. `CjkMode.Office` counts each Han character and kana as a word, `CjkMode.Dictionary` uses the backend of the algorithm.
 
 ### Configure dictionaries
 

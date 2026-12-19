@@ -1,7 +1,10 @@
 //! Tokenizes two texts with any algorithm, checks the token spans, and matches one against the other.
 //! Input: algorithm byte, options byte, threshold byte, then `haystack [NUL needle]`.
 
-use language_tokenizer::{Algorithm, MatchMode, MatchResult, Token, find_all_matches, find_match, tokenize};
+use language_tokenizer::{Algorithm, MatchMode, MatchResult, Token, find_match, tokenize};
+
+#[path = "../../tests/support/oracle.rs"]
+mod oracle;
 
 pub fn main() {
     // The fork server starts inside `fuzz!`, so the embedded dictionaries load once here, not in every child.
@@ -41,12 +44,14 @@ fn run(data: &[u8]) {
         _ => MatchMode::Exact,
     };
 
-    let first = find_match(&haystack, &needle, algorithm, mode, permissive);
-    let all = find_all_matches(&haystack, &needle, algorithm, mode, permissive);
-    // `Both` prefers a later exact match over an earlier fuzzy one, so only the pure modes must agree.
-    if !matches!(mode, MatchMode::Both { .. }) {
-        assert_eq!(first, all.first().copied());
-    }
+    oracle::check_matching(
+        haystack_text.chars().count(),
+        &haystack,
+        &needle,
+        algorithm,
+        mode,
+        permissive,
+    );
 
     // A window of the haystack, used as the needle, matches no later than where it is, unless a fuzzy threshold over
     // 1.0 rules out every match.
@@ -63,47 +68,10 @@ fn run(data: &[u8]) {
             haystack[start].start
         );
     }
-
-    let chars = haystack_text.chars().count();
-    for found in first.into_iter().chain(all) {
-        let (offset, len) = match found {
-            MatchResult::Exact { offset, len } => (offset, len),
-            MatchResult::Fuzzy { offset, len, score } => {
-                assert!((0.0..=1.0).contains(&score), "score {score}");
-                (offset, len)
-            }
-        };
-        assert!(
-            offset as usize + len as usize <= chars,
-            "match ({offset}, {len}) of {chars} chars"
-        );
-    }
 }
 
 fn checked_tokenize(text: &str, algorithm: Algorithm, case_sensitive: bool) -> Option<Vec<Token>> {
     let tokens = tokenize(text, algorithm, case_sensitive).ok()?;
-
-    let chars = text.chars().count();
-    let mut previous_start = 0;
-    for token in &tokens {
-        assert!(!token.text.is_empty() && token.len > 0, "empty token {token:?}");
-        assert!(token.start >= previous_start, "token starts go backwards at {token:?}");
-        assert!(
-            token.start as usize + token.len as usize <= chars,
-            "{token:?} is outside {chars} chars"
-        );
-        previous_start = token.start;
-    }
-
-    // `Token` equality compares only texts, so positions are compared explicitly.
-    let again = tokenize(text, algorithm, case_sensitive).expect("worked the first time");
-    assert!(
-        tokens
-            .iter()
-            .map(|token| (&token.text, token.start, token.len))
-            .eq(again.iter().map(|token| (&token.text, token.start, token.len))),
-        "non-deterministic"
-    );
-
+    oracle::check_tokens(text, algorithm, case_sensitive, &tokens);
     Some(tokens)
 }

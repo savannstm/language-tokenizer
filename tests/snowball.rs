@@ -395,6 +395,52 @@ fn turkish_capitals_lowercase_to_dotted_and_dotless_i() {
 }
 
 #[test]
+fn turkish_capital_over_an_i_that_the_stemmer_wrote_is_dotted() {
+    // The stemmer turns the `ı` of `linkedın` and the `e` of `ege` into `i`. `I` would lowercase back to `ı`, so that
+    // the word matches no other spelling of itself.
+    let upper = tokenize("LINKEDIN", Algorithm::Turkish, true).unwrap();
+    let mixed = tokenize("LinkedIn", Algorithm::Turkish, true).unwrap();
+    let lower = tokenize("linkedin", Algorithm::Turkish, true).unwrap();
+    assert_eq!(upper, ["LINKEDİ"]);
+    assert_eq!(mixed, ["Linkedİ"]);
+    assert_eq!(lower, ["linkedi"]);
+    assert_eq!(texts("EGE", Algorithm::Turkish, true), ["EGİ"]);
+
+    // The first `I` of `LINKEDIN` is `ı` in Turkish, so only the mixed case is the word of `linkedin`.
+    assert!(find_match(&mixed, &lower, Algorithm::Turkish, MatchMode::Exact, true).is_some());
+    assert!(find_match(&upper, &lower, Algorithm::Turkish, MatchMode::Exact, true).is_none());
+}
+
+#[test]
+fn case_sensitive_tokens_have_no_capital_that_lowercases_to_another_letter() {
+    // A capital that lands on the wrong letter, here because the stemmer drops the `ـ` or turns the `æ` into two letters,
+    // must not spell `ΐ` with its three-character capital, or `ı` with the `I` that lowercases to `i`.
+    for (algorithm, text) in [(Algorithm::EarlyModernEnglish, "ÆsΐB"), (Algorithm::Arabic, "d'ólـЉı")] {
+        let kept = texts(text, algorithm, true);
+        let lowered = texts(text, algorithm, false);
+
+        assert_eq!(kept[0].to_lowercase(), lowered[0], "{algorithm} {text}");
+    }
+}
+
+#[test]
+fn a_normalized_mark_after_a_space_keeps_the_space_out_of_its_span() {
+    // `ำ` normalizes into two characters, so it is taken with the whole grapheme, which has the space before it.
+    let tokens = tokenize("a \u{E33}", Algorithm::English, false).unwrap();
+    let spans: Vec<_> = tokens.iter().map(|token| (token.start, token.len)).collect();
+
+    assert_eq!(spans, [(0, 1), (2, 1), (2, 1)]);
+}
+
+#[test]
+fn marks_after_compatibility_jamo_are_in_canonical_order() {
+    let unordered = texts("ㅋㅋ\u{64E}\u{BCD}", Algorithm::English, false);
+
+    assert_eq!(unordered, texts("ㅋㅋ\u{BCD}\u{64E}", Algorithm::English, false));
+    assert_eq!(unordered, ["ㅋㅋ\u{BCD}\u{64E}"]);
+}
+
+#[test]
 fn permissive_matching_lowercases_by_language() {
     let cases = [
         (Algorithm::Turkish, "KAPI", "kapı", true),
@@ -1370,4 +1416,35 @@ fn catalan_bullet_and_hyphenation_point_join_geminated_l() {
     );
     // A bullet outside of `l•l` still separates words.
     assert_eq!(texts("a•b", Algorithm::Catalan, false), ["a", "b"]);
+}
+
+#[test]
+fn combining_marks_after_a_space_are_words_without_the_space() {
+    let spans = |text, algorithm| {
+        tokenize(text, algorithm, false)
+            .unwrap()
+            .into_iter()
+            .map(|token| (token.text, token.start, token.len))
+            .collect::<Vec<_>>()
+    };
+
+    // UAX #29 attaches the mark to the space before it.
+    assert_eq!(
+        spans("hello \u{345}world", Algorithm::English),
+        [("hello".into(), 0, 5), ("\u{345}".into(), 6, 1), ("world".into(), 7, 5)]
+    );
+    // The Arabic stemmer would strip a lone mark, which then stays as it is.
+    assert_eq!(
+        spans("كتاب \u{64b}", Algorithm::Arabic),
+        [("كتاب".into(), 0, 4), ("\u{64b}".into(), 5, 1)]
+    );
+}
+
+#[test]
+fn stems_and_elided_parts_without_a_letter_are_not_tokens() {
+    // The Arabic stemmer strips the kashida, leaving a bare mark.
+    assert_eq!(texts("ـ\u{300}", Algorithm::Arabic, false), ["ـ\u{300}"]);
+    // `՞` is no word to split off `L'`.
+    assert_eq!(texts("L'\u{55e}", Algorithm::Catalan, false), ["l'\u{55e}"]);
+    assert_eq!(texts("l'\u{55e}", Algorithm::Esperanto, false), ["l'\u{55e}"]);
 }

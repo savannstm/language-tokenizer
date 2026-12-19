@@ -84,6 +84,27 @@ pub const LT_JAPANESE_DICTIONARY_KIND_IPADIC: LtJapaneseDictionaryKind = 0;
 pub const LT_JAPANESE_DICTIONARY_KIND_IPADIC_NEOLOGD: LtJapaneseDictionaryKind = 1;
 pub const LT_JAPANESE_DICTIONARY_KIND_UNIDIC: LtJapaneseDictionaryKind = 2;
 
+/// How `lt_count` counts Chinese, Japanese and Korean words.
+pub type LtCjkMode = u8;
+
+/// Every Han character, hiragana and katakana is one word, like in Word and `LibreOffice`.
+pub const LT_CJK_MODE_OFFICE: LtCjkMode = 0;
+/// Words come from the dictionary or ICU backend of the algorithm.
+pub const LT_CJK_MODE_DICTIONARY: LtCjkMode = 1;
+
+/// Written by `lt_count`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LtCounts {
+    pub words: usize,
+    /// Grapheme clusters, without line breaks.
+    pub chars: usize,
+    /// Grapheme clusters, without line breaks, spaces and zero-width separators.
+    pub chars_no_spaces: usize,
+    pub sentences: usize,
+    pub paragraphs: usize,
+}
+
 /// Token matching strategy selector.
 pub type LtMatchModeKind = u8;
 
@@ -635,6 +656,77 @@ pub unsafe extern "C" fn lt_tokenize(
     // SAFETY: Caller guarantees `out_tokens` is writable.
     unsafe { *out_tokens = Box::into_raw(boxed) };
     true
+}
+
+/// Counts the words, characters, sentences and paragraphs of `text`, split by `algorithm`.
+///
+/// Writes the counts to `*out_counts`. Fails with `LT_ERROR_CODE_NO_TOKENIZER` when the library was built without
+/// the `count` feature or the backend `algorithm` and `cjk_mode` need, and with `LT_ERROR_CODE_INVALID_ARGUMENT` for
+/// an invalid `algorithm`, `cjk_mode` or `text`.
+///
+/// # Safety
+/// `text` must be readable for `text_len` bytes (or NUL-terminated if `text_len == LT_NUL_TERMINATED`), and
+/// `out_counts` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lt_count(
+    text: *const c_char,
+    text_len: usize,
+    algorithm: LtAlgorithm,
+    cjk_mode: LtCjkMode,
+    out_counts: *mut LtCounts,
+) -> bool {
+    if out_counts.is_null() {
+        set_error(LtErrorCode::InvalidArgument, "out_counts pointer must not be null");
+        return false;
+    }
+
+    let Ok(alg) = algorithm_from_ffi(algorithm) else {
+        return false;
+    };
+    if cjk_mode != LT_CJK_MODE_OFFICE && cjk_mode != LT_CJK_MODE_DICTIONARY {
+        set_error(LtErrorCode::InvalidArgument, &format!("invalid CJK mode {cjk_mode}"));
+        return false;
+    }
+    // SAFETY: Caller guarantees `text` is valid for `text_len`.
+    let Ok(input) = (unsafe { str_from_ffi(text, text_len, "text") }) else {
+        return false;
+    };
+
+    #[cfg(feature = "count")]
+    let counted = language_tokenizer::count(
+        input,
+        alg,
+        if cjk_mode == LT_CJK_MODE_DICTIONARY {
+            language_tokenizer::CjkMode::Dictionary
+        } else {
+            language_tokenizer::CjkMode::Office
+        },
+    )
+    .map(|counts| LtCounts {
+        words: counts.words,
+        chars: counts.chars,
+        chars_no_spaces: counts.chars_no_spaces,
+        sentences: counts.sentences,
+        paragraphs: counts.paragraphs,
+    });
+    #[cfg(not(feature = "count"))]
+    let counted = {
+        let _ = input;
+        Err(Error::NoTokenizer(alg))
+    };
+
+    match counted {
+        Ok(counts) => {
+            clear_error();
+            // SAFETY: Caller guarantees `out_counts` is writable.
+            unsafe { *out_counts = counts };
+            true
+        }
+        Err(err) => {
+            set_library_error(&err);
+            false
+        }
+    }
 }
 
 /// Returns the number of tokens stored in `tokens` (`0` if `tokens` is null).

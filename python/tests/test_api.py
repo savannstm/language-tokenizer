@@ -47,6 +47,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(caught.exception.algorithm, lt.Algorithm.NONE)
         self.assertTrue(lt.tokenize("ภาษาไทย", lt.Algorithm.THAI, False))
 
+    def test_count(self):
+        counts = lt.count("Don't stop. It's l'homme!", lt.Algorithm.NONE)
+        self.assertEqual(counts, lt.Counts(4, 25, 22, 2, 1))
+        self.assertEqual(lt.count("天安门", lt.Algorithm.CHINESE, lt.CjkMode.OFFICE).words, 3)
+        with self.assertRaises(lt.UnknownAlgorithm):
+            lt.count("x", 99)
+
     def test_haystack_answers_like_a_token_list(self):
         hay = [lt.Token("cat", 2, 3), lt.Token("cats", 7, 4), lt.Token("cat", 12, 3)]
         held = lt.Haystack(hay)

@@ -10,9 +10,9 @@ from ._native import (
 )
 
 __all__ = [
-    "Algorithm", "JapaneseDictionaryKind", "Token", "MatchMode", "MatchResult",
+    "Algorithm", "JapaneseDictionaryKind", "CjkMode", "Counts", "Token", "MatchMode", "MatchResult",
     "TokenizerError", "NoTokenizerError", "NoDictionaryError", "UnknownAlgorithm",
-    "Haystack", "tokenize", "find_match", "find_all_matches", "set_dictionary_path",
+    "Haystack", "tokenize", "count", "find_match", "find_all_matches", "set_dictionary_path",
     "set_dictionary_bundle", "set_japanese_embedded_dictionary", "__version__",
 ]
 
@@ -108,6 +108,22 @@ class JapaneseDictionaryKind(IntEnum):
     UNIDIC = 2
 
 
+class CjkMode(IntEnum):
+    """How `count` counts Chinese, Japanese and Korean words: `OFFICE` counts each Han character, hiragana and
+    katakana as a word, like Word and LibreOffice, `DICTIONARY` uses the backend of the algorithm."""
+    OFFICE = 0
+    DICTIONARY = 1
+
+
+@dataclass(frozen=True)
+class Counts:
+    words: int
+    chars: int
+    chars_no_spaces: int
+    sentences: int
+    paragraphs: int
+
+
 @dataclass(eq=False)
 class Token:
     text: str
@@ -175,6 +191,10 @@ def _call(function, *args):
 
 def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Token]:
     return [Token(*data) for data in _call(_native.tokenize, text, Algorithm(algorithm), case_sensitive)]
+
+
+def count(text: str, algorithm: Algorithm, cjk_mode: CjkMode = CjkMode.OFFICE) -> Counts:
+    return Counts(*_call(_native.count, text, Algorithm(algorithm), CjkMode(cjk_mode) == CjkMode.DICTIONARY))
 
 
 def _matches(haystack, needle, algorithm, mode, permissive, all_matches):

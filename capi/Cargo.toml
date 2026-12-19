@@ -26,16 +26,18 @@ name = "language_tokenizer"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
-default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian"]
+default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian", "count"]
 # Required by cargo-c, which passes `--features capi`.
 capi = []
 full = [
+    "count",
     "southeast-asian",
     "snowball",
     "japanese-lindera",
     "chinese-lindera",
     "korean-lindera",
 ]
+count = ["language-tokenizer-core/count"]
 snowball = ["language-tokenizer-core/snowball"]
 system-snowball = ["language-tokenizer-core/system-snowball"]
 lindera = ["language-tokenizer-core/lindera"]

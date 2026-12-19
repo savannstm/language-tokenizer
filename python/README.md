@@ -29,6 +29,10 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 
 Use the same algorithm for the query and the text. See [finding every match](examples/basic.py).
 
+### Count words and characters
+
+`count(text, algorithm, cjk_mode=CjkMode.OFFICE)` returns `Counts(words, chars, chars_no_spaces, sentences, paragraphs)`. `CjkMode.OFFICE` counts each Han character and kana as a word, `CjkMode.DICTIONARY` uses the backend of the algorithm.
+
 ### Configure dictionaries
 
 Use `set_dictionary_path` for a compiled directory, `set_dictionary_bundle` for ZIP bytes or `set_japanese_embedded_dictionary` for embedded Japanese data. Configure each language before its first use. See [runtime dictionaries](examples/runtime_dictionaries.py).

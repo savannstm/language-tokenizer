@@ -28,7 +28,8 @@ wasm-opt = [
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian"]
+default = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian", "count"]
+count = ["language-tokenizer/count"]
 snowball = ["language-tokenizer/snowball"]
 icu = ["language-tokenizer/icu"]
 japanese-icu = ["language-tokenizer/japanese-icu"]

@@ -266,6 +266,14 @@ fn chinese_drops_punctuation_and_keeps_char_positions() {
                 ("北京", 18, 2),
             ],
         );
+        // The dictionary glues the line break to the mark after it, which belong to no word together.
+        assert_tokens("\r\u{308}א", Algorithm::Chinese, false, &[("\u{308}א", 1, 2)]);
+        assert_tokens(
+            "北京 \u{e33}",
+            Algorithm::Chinese,
+            false,
+            &[("北京", 0, 2), ("\u{e4d}า", 3, 1)],
+        );
         let cased: Vec<_> = tokenize("我在2026年学习Rust编程！", Algorithm::Chinese, true)
             .unwrap()
             .into_iter()

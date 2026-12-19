@@ -193,6 +193,17 @@ const fn serbian_digraph(c: char) -> Option<(char, char)> {
     }
 }
 
+/// The capital of `c` that lowercases back to `c`, if one character is. `ΐ` and `ŉ` have longer capitals, and those of
+/// `ſ` and `ı` are the letters `S` and `I`, which lowercase to `s` and `i` (`ı` is `I` in Turkish).
+fn capital(c: char, algorithm: Algorithm) -> Option<char> {
+    let mut capitals = c.to_uppercase();
+    let capital = capitals.next().filter(|_| capitals.len() == 0)?;
+    let mut lowered = capital.to_lowercase();
+
+    (algorithm == Algorithm::Turkish && c == 'ı' || (lowered.next() == Some(c) && lowered.len() == 0))
+        .then_some(capital)
+}
+
 /// Copies the capitals of `original` onto `stemmed`, character by character. `lowercased` is what was stemmed.
 fn restore_case(stemmed: &str, original: &str, lowercased: &str, algorithm: Algorithm) -> String {
     let mut original = original.chars();
@@ -256,7 +267,12 @@ fn restore_case(stemmed: &str, original: &str, lowercased: &str, algorithm: Algo
             // `ß` uppercases to `SS`, keep the single capital letter instead.
             Some('ẞ') if c == 'ß' => restored.push('ẞ'),
             Some('İ') if c == 'i' => restored.push('İ'),
-            Some(source) if source.is_uppercase() => restored.extend(c.to_uppercase()),
+            // Turkish writes the capital of `i` with a dot, which the stemmer puts in place of `ı` and `e` as well.
+            Some(source) if c == 'i' && source.is_uppercase() && algorithm == Algorithm::Turkish => restored.push('İ'),
+            // A letter that has no such capital stays as it is, since the capital would lowercase to another letter.
+            Some(source) if source.is_uppercase() && capital(c, algorithm).is_some() => {
+                restored.extend(capital(c, algorithm));
+            }
             _ => restored.push(c),
         }
 
@@ -291,8 +307,9 @@ fn split_elision(word: &str, algorithm: Algorithm) -> Option<(&str, &str)> {
         _ => return None,
     };
 
-    word.split_once('\'')
-        .filter(|(prefix, rest)| !rest.is_empty() && elided.iter().any(|e| e.eq_ignore_ascii_case(prefix)))
+    word.split_once('\'').filter(|(prefix, rest)| {
+        rest.contains(char::is_alphanumeric) && elided.iter().any(|e| e.eq_ignore_ascii_case(prefix))
+    })
 }
 
 /// Joins Catalan `l•l` into one word like `l·l`, and turns the single quotes U+201A and U+201B into U+2019, which
@@ -329,7 +346,8 @@ fn stem_text(
     algorithm: Algorithm,
     case_sensitive: bool,
 ) -> String {
-    // Some stemmers strip a whole word (Nepali `छ`, Porter `s`), which then stays as it is.
+    // Some stemmers strip a whole word (Nepali `छ`, Porter `s`) or all its letters (Arabic `ـ\u{300}`), which then stays
+    // as it is.
     let stemmed = (lowercased.len() <= MAX_STEMMED_BYTES)
         .then(|| env.stem(lowercased))
         .flatten()
@@ -340,7 +358,7 @@ fn stem_text(
                 stemmed.trim_end_matches('\'')
             }
         })
-        .filter(|stemmed| !stemmed.is_empty());
+        .filter(|stemmed| stemmed.chars().any(char::is_alphanumeric));
 
     match stemmed {
         Some(stemmed) if case_sensitive => restore_case(stemmed, bare, lowercased, algorithm),
@@ -431,7 +449,7 @@ fn split_la<'a>(
     let rest = part
         .strip_prefix("l'")
         .or_else(|| part.strip_prefix("L'"))
-        .filter(|rest| !rest.is_empty())?;
+        .filter(|rest| rest.contains(char::is_alphanumeric))?;
     let is_apostrophe = |c| normalize_punctuation(c) == '\'';
 
     // The `l` may be followed by ignorable characters in the original: `l\u{ad}'`.
@@ -611,7 +629,8 @@ fn tokenize_with(env: &mut Stemmer, text: &str, algorithm: Algorithm, case_sensi
             esperanto.advance(text, byte_start, word.len());
         }
         let is_apostrophe = |c| normalize_punctuation(c) == '\'';
-        let unprefixed = word.trim_start_matches(is_apostrophe);
+        // UAX #29 attaches a combining mark to the space before it, which isn't part of the word.
+        let unprefixed = word.trim_start_matches(|c: char| c.is_whitespace() || is_apostrophe(c));
         let trimmed = unprefixed.trim_end_matches(is_apostrophe);
 
         if algorithm == Algorithm::Irish && is_irish_prefix(word, &text[byte_start + word.len()..]) {

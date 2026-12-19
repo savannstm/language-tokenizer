@@ -4,7 +4,7 @@ C bindings for [`language-tokenizer`](..).
 
 ## Installation
 
-Download the archive for your platform (`language-tokenizer-<target>-std.tar.gz`) from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest), or install from the repository root with [cargo-c](https://github.com/lu-zero/cargo-c).
+Download the archive for your platform (`language-tokenizer-std-<target>.tar.gz`) from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest), or install from the repository root with [cargo-c](https://github.com/lu-zero/cargo-c).
 
 ```sh
 cargo cinstall --release -p language-tokenizer-capi --prefix=/usr/local
@@ -34,6 +34,10 @@ See the [examples](examples/README.md) and [tests](tests/README.md) for commands
 `lt_tokenize` writes a token list through its output pointer. Pass the data and lengths of two lists to `lt_find_match`. On failure, read `lt_last_error_code()` and `lt_last_error_message()` before the next call.
 
 Read all hits from `lt_find_all_matches` with `lt_matches_data` and `lt_matches_len`. Offsets count Unicode code points. See [finding every match](examples/basic.c). To search one text for many needles, pass its `LtTokenList` to `lt_find_match_in` or `lt_find_all_matches_in`, which skip copying the haystack on every call.
+
+### Count words and characters
+
+`lt_count` writes an `LtCounts` with the words, characters, sentences and paragraphs of a text. `LT_CJK_MODE_OFFICE` counts each Han character and kana as a word, `LT_CJK_MODE_DICTIONARY` uses the backend of the algorithm. It fails with `LT_ERROR_CODE_NO_TOKENIZER` in a build without the `count` feature.
 
 ### Configure dictionaries
 

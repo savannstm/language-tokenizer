@@ -56,9 +56,9 @@ jobs:
 
           | Archive | Contents |
           | --- | --- |
-          | `language-tokenizer-x86_64-unknown-linux-gnu-std.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer/language_tokenizer.h` |
-          | `language-tokenizer-x86_64-pc-windows-msvc-std.tar.gz` | Windows x86_64 C library: `language_tokenizer.dll`, `language_tokenizer.dll.lib`, `language_tokenizer.lib`, `language_tokenizer.pdb`, header |
-          | `language-tokenizer-wasm.tar.gz` | Wasm package for `--target web` |
+          | `language-tokenizer-std-x86_64-unknown-linux-gnu.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer/language_tokenizer.h` |
+          | `language-tokenizer-std-x86_64-pc-windows-msvc.tar.gz` | Windows x86_64 C library: `language_tokenizer.dll`, `language_tokenizer.dll.lib`, `language_tokenizer.lib`, `language_tokenizer.pdb`, header |
+          | `language-tokenizer-web-wasm32-unknown-unknown.tar.gz` | Wasm package for `--target web` |
           | `language_tokenizer-*-cp310-abi3-win_amd64.whl` | Python 3.10+ Windows x86-64 bindings; runtime CJK dictionaries |
           | `language_tokenizer-*-cp310-abi3-manylinux_2_28_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (glibc 2.28+); runtime CJK dictionaries |
           | `language_tokenizer-*-cp310-abi3-musllinux_1_2_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (musl 1.2+); runtime CJK dictionaries |

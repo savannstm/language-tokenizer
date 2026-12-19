@@ -78,6 +78,18 @@ class JapaneseDictionaryKind(IntEnum):
     IPADIC_NEOLOGD = 1
     UNIDIC = 2
 
+class CjkMode(IntEnum):
+    OFFICE = 0
+    DICTIONARY = 1
+
+@dataclass(frozen=True)
+class Counts:
+    words: int
+    chars: int
+    chars_no_spaces: int
+    sentences: int
+    paragraphs: int
+
 @dataclass(eq=False)
 class Token:
     text: str
@@ -120,6 +132,10 @@ class MatchResult:
 
 def tokenize(text: str, algorithm: Algorithm, case_sensitive: bool) -> list[Token]:
     """Split `text` into normalized words. Raises `NoTokenizerError` or `NoDictionaryError`."""
+    ...
+
+def count(text: str, algorithm: Algorithm, cjk_mode: CjkMode = CjkMode.OFFICE) -> Counts:
+    """Count words, characters, sentences and paragraphs. Raises `NoTokenizerError` or `NoDictionaryError`."""
     ...
 
 class Haystack:

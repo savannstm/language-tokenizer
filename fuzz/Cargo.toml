@@ -2,11 +2,18 @@
 name = "language-tokenizer-fuzz"
 version = "0.0.0"
 publish = false
-edition = "2024"
+edition.workspace = true
 
 [[bin]]
 name = "tokenize"
 path = "fuzz_targets/tokenize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "count"
+path = "fuzz_targets/count.rs"
 test = false
 doc = false
 bench = false
@@ -49,9 +56,10 @@ bundle = [
 
 [dependencies]
 afl = "0.19.2"
-language-tokenizer = { path = "..", features = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian"] }
+language-tokenizer = { path = "..", features = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian", "count"] }
 lt-capi = { package = "language-tokenizer-capi", path = "../capi" }
-zip = { version = "9.9.0", default-features = false, optional = true }
+unicode-normalization = "0.1.26"
+zip = { version = "9.10.0", default-features = false, optional = true }
 
 [lints]
 workspace = true

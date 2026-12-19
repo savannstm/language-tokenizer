@@ -489,9 +489,11 @@ impl<'a> Normalized<'a> {
                 text.push_str(grapheme);
             } else if !compatibility && !grapheme.chars().any(is_width_form) {
                 text.extend(grapheme.nfc());
-            } else if grapheme.starts_with(|c| matches!(c, '\u{3130}'..='\u{318F}')) {
+            } else if let Some(letter) = grapheme.chars().next().filter(|c| matches!(c, '\u{3130}'..='\u{318F}')) {
                 // NFKC turns standalone Hangul letters (`ㅋㅋ`) into joining ones, which dictionaries don't list.
-                text.push_str(grapheme);
+                // Their marks are normalized as usual, so that canonically equal texts give the same tokens.
+                text.push(letter);
+                text.extend(grapheme[letter.len_utf8()..].nfkc());
             } else {
                 text.extend(grapheme.nfkc());
             }
@@ -518,8 +520,22 @@ impl<'a> Normalized<'a> {
         }
     }
 
-    /// The bytes of the original text that the non-empty `range` of the normalized text came from.
+    /// The bytes of the original text that the non-empty `range` of the normalized text came from, without the spaces
+    /// around them. A changed grapheme is taken whole, and a mark after a space is part of the space's grapheme.
     fn source_range(&self, range: Range<usize>) -> Range<usize> {
+        let source = self.grapheme_range(range);
+        let text = &self.original[source.clone()];
+        let trimmed = text.trim();
+
+        if trimmed.is_empty() {
+            return source;
+        }
+
+        let start = source.start + (text.len() - text.trim_start().len());
+        start..start + trimmed.len()
+    }
+
+    fn grapheme_range(&self, range: Range<usize>) -> Range<usize> {
         if self.segments.is_empty() {
             return range;
         }
@@ -579,11 +595,16 @@ impl<'a> Normalized<'a> {
         let mut char_offset = char_offsets(self.original);
 
         segments
-            .map(|(range, replacement)| {
+            .filter_map(|(range, replacement)| {
                 let source = self.source_range(range.clone());
-                let mut text = replacement.unwrap_or_else(|| self.text[range].to_owned());
+                // A dictionary may glue the space before a mark to the word, like the grapheme does.
+                let mut text = replacement.unwrap_or_else(|| self.text[range].trim().to_owned());
                 if text.chars().any(|c| normalize_punctuation(c) != c) {
                     text = text.chars().map(normalize_punctuation).collect();
+                }
+                // A lone modifier letter such as `ʼ` is alphabetic, until it is normalized to an apostrophe.
+                if !text.chars().any(char::is_alphanumeric) {
+                    return None;
                 }
                 if lowercase
                     && text
@@ -593,11 +614,11 @@ impl<'a> Normalized<'a> {
                     text = crate::matcher::lowercase(&text, Algorithm::None);
                 }
 
-                Token {
+                Some(Token {
                     text,
                     start: char_offset(source.start),
                     len: self.original[source].chars().count() as u32,
-                }
+                })
             })
             .collect()
     }
@@ -722,17 +743,23 @@ pub fn tokenize_icu(text: &str, compatibility: bool, case_sensitive: bool) -> Ve
         LazyLock::new(|| WordSegmenter::new_dictionary(WordBreakInvariantOptions::default()));
 
     let normalized = Normalized::new(text, compatibility);
+    let base = normalized.text.as_ptr() as usize;
     let mut previous_end = 0;
 
     normalized.tokens(
-        SEGMENTER.segment_str(&normalized.text).filter_map(|end| {
+        SEGMENTER.segment_str(&normalized.text).flat_map(|end| {
             let start = std::mem::replace(&mut previous_end, end);
 
-            // Not the segmenter's word type, which is missing on many words that end in a combining mark.
+            // A combining mark sticks to the space before it, and U+202F joins the words around it. Neither is part
+            // of a word. Not the segmenter's word type, which is missing on many words that end in a combining mark.
             normalized.text[start..end]
-                .chars()
-                .any(char::is_alphanumeric)
-                .then_some((start..end, None))
+                .split(char::is_whitespace)
+                .filter(|part| part.chars().any(char::is_alphanumeric))
+                .map(move |part| {
+                    // `part` is a slice of the normalized text, so the pointer difference is its byte offset.
+                    let at = part.as_ptr() as usize - base;
+                    (at..at + part.len(), None)
+                })
         }),
         !case_sensitive,
     )

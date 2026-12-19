@@ -5,8 +5,12 @@
 #   bash fuzz/fuzz.sh <target> [seconds]   without seconds, runs until Ctrl-C
 #
 # Targets are the bins in fuzz/Cargo.toml; a target with a feature of its own name (lindera, bundle) is built with it.
-# Each target uses fuzz/dict/<target>.dict, or fuzz/dict/text.dict if it has none. Any file is a valid seed: to keep a crash as a regression
-# test, copy it into fuzz/seeds/. The corpus maintains itself (CI carries it between runs). Everything generated goes to $FUZZ_WORK (default ~/.cache/fuzz/<repo>).
+# Each target uses fuzz/dict/<target>.dict, or fuzz/dict/text.dict if it has none. A seed is a raw input, so to keep a crash as a regression
+# test, copy it into fuzz/seeds/. A seed named *.txt is plain text instead, which is tried under every algorithm. The corpus maintains itself (CI carries it between runs). Everything generated goes to $FUZZ_WORK (default ~/.cache/fuzz/<repo>).
+#
+# With FUZZ_CORPORA set to a directory that tests/corpora.sh filled, the seeds also have FUZZ_SEED_LINES (default 25) lines of
+# each language's sentences and web text, and FUZZ_SEED_LINES lists of its Snowball words, each as input for its own
+# algorithm. Real words and sentences are what gets the fuzzer into the stemmers' rules and the segmenters' dictionaries.
 #
 # Reported: crashes, hangs (over 5 s), memory errors, leaks, and runaway allocations (MEMORY_MB, default 2048).
 #
@@ -69,6 +73,59 @@ features=()
 ! grep -q "^$target = " "$fuzz/Cargo.toml" || features=(--features "$target")
 dict=$fuzz/dict/$target.dict
 [[ -f $dict ]] || dict=$fuzz/dict/text.dict
+
+# Selectors of the algorithms, from the harness: `tokenize`, `count` and `lindera` take -1 (None) through the last one, `capi` also
+# an invalid one on each side. Text seeds get them as their first bytes, then the options and threshold.
+selectors=47
+[[ $target != capi ]] || selectors=49
+# Writes seeds of real text into $1, from the algorithms file of tests/corpora.sh, where the line number is the number of the
+# algorithm. The selector byte of a harness is that number plus 1, or plus 2 for capi, which also takes an invalid one
+# below the first.
+add_corpus_seeds() {
+    [[ -f ${FUZZ_CORPORA:-}/algorithms && $target != bundle ]] || return 0
+    local name file line words index=0 selector lines=${FUZZ_SEED_LINES:-25} count first=1
+    [[ $target != capi ]] || first=2
+    while read -r name; do
+        selector=$((index++ + first))
+        for file in "$FUZZ_CORPORA/$name.txt" "$FUZZ_CORPORA/$name.web.txt"; do
+            [[ -f $file ]] || continue
+            count=0
+            while IFS= read -r line; do
+                {
+                    printf "$(printf '\\x%02x\\x%02x\\xb4' "$selector" $((count % 2 * 7)))"
+                    printf '%s' "$line"
+                } > "$1/real-$(basename "$file")-$selector-$((count++))"
+            done < <(awk 'length($0) > 0 && length($0) <= 400' "$file" | shuf -n "$lines")
+        done
+        # The word lists of Snowball are in directories named like the algorithm, with `dutch_porter`.
+        words=$FUZZ_CORPORA/snowball-data/${name/dutchporter/dutch_porter}/voc.txt
+        [[ -f $words ]] || continue
+        for ((count = 0; count < lines; count++)); do
+            {
+                printf "$(printf '\\x%02x\\x%02x\\xb4' "$selector" 0)"
+                shuf -n 30 "$words" | tr '\n' ' '
+            } > "$1/words-$name-$count"
+        done
+    done < "$FUZZ_CORPORA/algorithms"
+}
+
+# Copies the seeds into $1: raw ones as they are, and each text seed once per algorithm, in exact and in permissive fuzzy mode.
+add_seeds() {
+    local seed selector options
+    add_corpus_seeds "$1"
+    find "$fuzz/seeds" -type f ! -name '.*' ! -name '*.txt' "${seed_filter[@]}" -exec cp -f -t "$1" {} + 2> /dev/null || true
+    [[ $target != bundle ]] || return 0
+    for seed in "$fuzz"/seeds/*.txt; do
+        for ((selector = 0; selector < selectors; selector++)); do
+            for options in 0 7; do
+                {
+                    printf "$(printf '\\x%02x\\x%02x\\xb4' "$selector" "$options")"
+                    cat "$seed"
+                } > "$1/$(basename "$seed" .txt)-$selector-$options"
+            done
+        done
+    done
+}
 
 seed_filter=(! -name 'bundle-*')
 [[ $target != bundle ]] || seed_filter=(-name 'bundle-*')
@@ -133,7 +190,7 @@ if [[ -d $fuzz/seeds ]]; then
     target_seeds=$work/seeds/$target
     rm -rf "$target_seeds"
     mkdir -p "$target_seeds"
-    find "$fuzz/seeds" -type f ! -name '.*' "${seed_filter[@]}" -exec cp -f -t "$target_seeds" {} + 2> /dev/null || true
+    add_seeds "$target_seeds"
     check "$target_seeds" seed
 fi
 # A smoke run has no ASan binary, so it can't tell whether an earlier finding is fixed.
@@ -142,7 +199,7 @@ if ((!smoke)); then
     [[ -z $fixed ]] || xargs -d '\n' rm -f <<< "$fixed"
 fi
 check "$known" "earlier finding"
-find "$fuzz/seeds" -type f ! -name '.*' "${seed_filter[@]}" -exec cp -f -t "$corpus" {} + 2> /dev/null || true
+add_seeds "$corpus"
 [[ -n $(ls -A "$corpus") ]] || echo seed > "$corpus/seed"
 
 export AFL_NO_UI=1 AFL_NO_AFFINITY=1 AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1

@@ -216,11 +216,11 @@ jobs:
         run: |
           cp LICENSE.md wasm/pkg/
           rm -f wasm/pkg/.gitignore
-          tar -czf language-tokenizer-wasm.tar.gz -C wasm/pkg .
+          tar -czf language-tokenizer-web-wasm32-unknown-unknown.tar.gz -C wasm/pkg .
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-wasm
-          path: language-tokenizer-wasm.tar.gz
+          name: dist-web-wasm32-unknown-unknown
+          path: language-tokenizer-web-wasm32-unknown-unknown.tar.gz
           if-no-files-found: error
 
   test-lindera-embedded:
@@ -240,7 +240,7 @@ jobs:
 
   fuzz-and-runtime-dicts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
@@ -312,10 +312,10 @@ jobs:
           done
           node wasm/examples/runtime_dictionaries.mjs "$RUNNER_TEMP/lindera-unidic.zip" "$RUNNER_TEMP/lindera-cc-cedict.zip" "$RUNNER_TEMP/lindera-ko-dic.zip" | tee "$RUNNER_TEMP/node.log"
           test "$(grep -c ' tokens:' "$RUNNER_TEMP/node.log")" = 3
-      - name: Clone snowballstem/snowball-data
-        run: |
-          git clone --depth 1 https://github.com/snowballstem/snowball-data.git /tmp/snowball-data
-          find /tmp/snowball-data -name 'voc.txt.gz' -exec gunzip -f {} +
+      # Tatoeba sentences, CC-100 web text, treebanks, Unicode's conformance files and Snowball's word lists. The seed is new
+      # on every run, so that the random inputs and the lines taken from the corpora are too.
+      - name: Fetch real text and gold segmentations
+        run: bash tests/corpora.sh /tmp/corpora 0 8
       - name: Run NEologd & UniDic runtime dictionary tests
         env:
           LT_NEOLOGD_DICT_DIR: /tmp/lindera-dicts/ipadic-neologd/lindera-ipadic-neologd
@@ -323,28 +323,39 @@ jobs:
         run: |
           cargo test --locked --release --test lindera --features "japanese-lindera" -- --ignored runtime_neologd
           cargo test --locked --release --test lindera --features "japanese-lindera" -- --ignored runtime_unidic
-      - name: Fuzz all 46 languages (Snowball + ICU + SEA) and Snowball wordlists
+      - name: Fuzz all 46 languages (Snowball + ICU + SEA), every Unicode scalar, real text, Snowball wordlists, Unicode conformance files and gold segmentations
         env:
           LT_FUZZ_ITERS: 5000
-          LT_SNOWBALL_DATA_DIR: /tmp/snowball-data
+          LT_FUZZ_SEED: ${{ github.run_id }}
+          LT_SNOWBALL_MAX_WORDS: 0
+          LT_CORPUS_DIR: /tmp/corpora
         run: cargo test --locked --release --test fuzz --features "snowball,southeast-asian,japanese-icu,chinese-icu" -- --include-ignored
-      - name: Fuzz all 46 languages with Lindera runtime dictionaries (NEologd + CC-CEDICT + KO-DIC)
+      - name: Fuzz Chinese, Japanese and Korean with Lindera runtime dictionaries (NEologd + CC-CEDICT + KO-DIC)
         env:
+          LT_ALGORITHMS: japanese,chinese,korean
           LT_FUZZ_ITERS: 5000
+          LT_FUZZ_SEED: ${{ github.run_id }}
+          LT_CORPUS_DIR: /tmp/corpora
           LT_JAPANESE_DICT_DIR: /tmp/lindera-dicts/ipadic-neologd/lindera-ipadic-neologd
           LT_CHINESE_DICT_DIR: /tmp/lindera-dicts/cc-cedict/lindera-cc-cedict
           LT_KOREAN_DICT_DIR: /tmp/lindera-dicts/ko-dic/lindera-ko-dic
-        run: cargo test --locked --release --test fuzz --features "full" -- fuzz_all_languages_with_randomized_unicode
+        run: cargo test --locked --release --test fuzz --features "full" -- --include-ignored fuzz_all_languages_with_randomized_unicode every_unicode_scalar real_text unicode_conformance segmentation_matches_gold_words tokenizing
       - name: Fuzz Japanese IPADIC runtime dictionary
         env:
+          LT_ALGORITHMS: japanese
           LT_FUZZ_ITERS: 5000
+          LT_FUZZ_SEED: ${{ github.run_id }}
+          LT_CORPUS_DIR: /tmp/corpora
           LT_JAPANESE_DICT_DIR: /tmp/lindera-dicts/ipadic/lindera-ipadic
-        run: cargo test --locked --release --test fuzz --features "japanese-lindera" -- fuzz_all_languages_with_randomized_unicode
+        run: cargo test --locked --release --test fuzz --features "japanese-lindera" -- --include-ignored fuzz_all_languages_with_randomized_unicode real_text unicode_conformance segmentation_matches_gold_words
       - name: Fuzz Japanese UniDic runtime dictionary
         env:
+          LT_ALGORITHMS: japanese
           LT_FUZZ_ITERS: 5000
+          LT_FUZZ_SEED: ${{ github.run_id }}
+          LT_CORPUS_DIR: /tmp/corpora
           LT_JAPANESE_DICT_DIR: /tmp/lindera-dicts/unidic/lindera-unidic
-        run: cargo test --locked --release --test fuzz --features "japanese-lindera" -- fuzz_all_languages_with_randomized_unicode
+        run: cargo test --locked --release --test fuzz --features "japanese-lindera" -- --include-ignored fuzz_all_languages_with_randomized_unicode real_text unicode_conformance segmentation_matches_gold_words
 
   docs:
     name: Rustdoc (${{ matrix.features || 'default' }})
@@ -429,6 +440,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --examples --features snowball,japanese-icu,southeast-asian
       - run: cargo run --locked --example basic --features snowball,japanese-icu,southeast-asian
+      - run: cargo run --locked --example count --features count,japanese-icu,southeast-asian
+      - run: cargo test --locked --test count --features count,japanese-icu,southeast-asian
       - run: cargo run --locked --example runtime_dictionaries --features japanese-lindera-embed-ipadic,chinese-lindera-embed,korean-lindera-embed
 
   msrv:
@@ -572,11 +585,11 @@ jobs:
           cbindgen --config capi/cbindgen.toml --crate language-tokenizer-capi --output stage/include/language_tokenizer/language_tokenizer.h
           for lib in ${{ matrix.libs }}; do cp "target/dist/$lib" stage/lib/; done
           cp LICENSE.md stage/
-          tar -czf "language-tokenizer-${{ matrix.target }}-${{ matrix.variant }}.tar.gz" -C stage .
+          tar -czf "language-tokenizer-${{ matrix.variant }}-${{ matrix.target }}.tar.gz" -C stage .
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-${{ matrix.target }}-${{ matrix.variant }}
-          path: language-tokenizer-${{ matrix.target }}-${{ matrix.variant }}.tar.gz
+          name: dist-${{ matrix.variant }}-${{ matrix.target }}
+          path: language-tokenizer-${{ matrix.variant }}-${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
   python-musl:

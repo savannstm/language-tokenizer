@@ -15,12 +15,16 @@ use zip as _;
 ))]
 use {unicode_normalization as _, unicode_segmentation as _};
 
+#[cfg(feature = "count")]
+mod counter;
 mod matcher;
 mod segmenter;
 #[cfg(snowball_backend)]
 mod snowball;
 mod types;
 
+#[cfg(feature = "count")]
+pub use counter::{CjkMode, Counts, count};
 pub use matcher::{find_all_matches, find_match};
 pub use segmenter::{set_dictionary_bundle, set_dictionary_path, set_japanese_embedded_dictionary};
 pub use types::{Algorithm, Error, JapaneseDictionaryKind, MatchMode, MatchResult, Token, UnknownAlgorithm};

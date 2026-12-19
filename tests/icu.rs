@@ -25,6 +25,17 @@ fn chinese_tokens_skip_punctuation_and_keep_char_positions() {
     assert_tokens("你好, 世界。", Algorithm::Chinese, &[("你好", 0, 2), ("世界", 4, 2)]);
 }
 
+#[cfg(all(feature = "chinese-icu", not(feature = "chinese-lindera")))]
+#[test]
+fn a_normalized_mark_after_a_space_keeps_the_space_out_of_its_span() {
+    // `ำ` normalizes into two characters, so it is taken with the whole grapheme, which has the space before it.
+    assert_tokens(
+        "中 \u{e33}",
+        Algorithm::Chinese,
+        &[("中", 0, 1), ("\u{e4d}", 2, 1), ("า", 2, 1)],
+    );
+}
+
 #[cfg(feature = "southeast-asian")]
 #[test]
 fn underscores_are_not_words() {
@@ -327,4 +338,18 @@ fn words_ending_in_a_combining_mark_are_kept() {
         Algorithm::Thai,
         &[("x", 0, 1), ("किताबें", 2, 7), ("q\u{303}", 10, 2), ("y", 13, 1)],
     );
+}
+
+#[cfg(feature = "southeast-asian")]
+#[test]
+fn spaces_around_combining_marks_and_modifier_letters_are_outside_words() {
+    // A mark sticks to the space before it, and U+202F joins the words around it.
+    assert_tokens(
+        "a \u{345}b",
+        Algorithm::Thai,
+        &[("a", 0, 1), ("\u{345}", 2, 1), ("b", 3, 1)],
+    );
+    assert_tokens("a\u{202f}b", Algorithm::Thai, &[("a", 0, 1), ("b", 2, 1)]);
+    // `ʼ` is a letter until it is written as an apostrophe.
+    assert_tokens("\u{2bc} don\u{2bc}t", Algorithm::Thai, &[("don't", 2, 5)]);
 }
