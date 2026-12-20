@@ -106,7 +106,7 @@ fn random_input(rng: &mut Rng, iter: usize) -> String {
                 if rng.usize(8) == 0 {
                     out.push(rng.unicode_scalar());
                 } else {
-                    out.push_str(rng.choose(fragments));
+                    out.push_str(rng.choose(fragments).as_str());
                 }
             }
         }
@@ -118,7 +118,7 @@ fn random_input(rng: &mut Rng, iter: usize) -> String {
                 out.push_str(base);
             }
             out.push(' ');
-            out.push_str(rng.choose(fragments));
+            out.push_str(rng.choose(fragments).as_str());
         }
     }
     out

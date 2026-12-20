@@ -1,20 +1,32 @@
-"""Check actual wheel tags, package contents and workspace version."""
-from pathlib import Path
-import re
-import sys
-import zipfile
+"""Validate the single CI wheel before publishing it as a build artifact."""
 
-wheels = list(Path(sys.argv[1]).glob("*.whl"))
-assert len(wheels) == 1, wheels
-wheel = wheels[0]
-version = re.search(r'^version = "([^"]+)"', Path("Cargo.toml").read_text(), re.M)[1]
-assert wheel.name.startswith(f"language_tokenizer-{version}-cp310-abi3-"), wheel
-assert wheel.stem.rsplit("-", 1)[1] in {"win_amd64", "manylinux_2_28_x86_64", "musllinux_1_2_x86_64"}, wheel
-with zipfile.ZipFile(wheel) as archive:
-    names = archive.namelist()
+import sys
+from email.parser import BytesParser
+from pathlib import Path
+from zipfile import ZipFile
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib  # the wheel job runs on Python 3.10
+
+
+wheel, = map(Path, sys.argv[1:])
+version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+prefix = f"language_tokenizer-{version}-cp310-abi3-"
+assert wheel.name.startswith(prefix), wheel
+platform = wheel.stem[len(prefix):]
+if sys.platform == "win32":
+    assert platform == "win_amd64", platform
+else:
+    assert platform in {"manylinux_2_28_x86_64", "musllinux_1_2_x86_64"}, platform
+with ZipFile(wheel) as archive:
+    files = archive.namelist()
     for filename in ("__init__.py", "__init__.pyi", "py.typed"):
-        assert f"language_tokenizer/{filename}" in names, filename
+        assert f"language_tokenizer/{filename}" in files, filename
     for license_name in ("LICENSE.txt", "SNOWBALL-LICENSE"):
-        assert any(name.endswith("/licenses/" + license_name) for name in names), license_name
-    metadata = archive.read(next(name for name in names if name.endswith(".dist-info/METADATA"))).decode()
-    assert "Requires-Python: >=3.10" in metadata
+        assert any(name.endswith("/licenses/" + license_name) for name in files), license_name
+    metadata = BytesParser().parsebytes(archive.read(f"language_tokenizer-{version}.dist-info/METADATA"))
+    assert metadata["Version"] == version
+    assert metadata["Requires-Python"] == ">=3.10"
+    assert "Requires-Dist" not in metadata

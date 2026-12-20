@@ -3,6 +3,7 @@
 ### Changed
 
 - Snowball is now built from source.
+- C and WASM archives now include the Snowball license.
 - Thai, Lao, Khmer and Burmese use ICU dictionary segmentation instead of LSTM.
 - Segmenting Thai, Lao, Khmer and Burmese is about 90 times faster.
 - Fuzzy matching of long non-ASCII tokens is up to 3.5 times faster.

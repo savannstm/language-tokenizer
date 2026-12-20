@@ -42,7 +42,7 @@ No tokenizer is enabled by default.
 
 ### Find a phrase and display the original text
 
-Use the same algorithm for both inputs. With the `snowball` feature, English stemming lets a search for “cat” match “cats”.
+Use the same algorithm for both inputs. With the `snowball` feature, English stemming lets a search for "cat" match "cats".
 
 ```rust
 use language_tokenizer::{Algorithm, MatchMode, MatchResult, find_match, tokenize};

@@ -215,6 +215,7 @@ jobs:
       - name: Package the Wasm build
         run: |
           cp LICENSE.md wasm/pkg/
+          cp 3rdparty/snowball/COPYING wasm/pkg/SNOWBALL-LICENSE
           rm -f wasm/pkg/.gitignore
           tar -czf language-tokenizer-web-wasm32-unknown-unknown.tar.gz -C wasm/pkg .
       - uses: actions/upload-artifact@v7
@@ -585,6 +586,7 @@ jobs:
           cbindgen --config capi/cbindgen.toml --crate language-tokenizer-capi --output stage/include/language_tokenizer/language_tokenizer.h
           for lib in ${{ matrix.libs }}; do cp "target/dist/$lib" stage/lib/; done
           cp LICENSE.md stage/
+          cp 3rdparty/snowball/COPYING stage/SNOWBALL-LICENSE
           tar -czf "language-tokenizer-${{ matrix.variant }}-${{ matrix.target }}.tar.gz" -C stage .
       - uses: actions/upload-artifact@v7
         with:
@@ -613,7 +615,7 @@ jobs:
         run: |
           python -m pip install abi3audit
           abi3audit --strict --report wheels/*.whl
-          python python/tests/check_wheel.py wheels
+          python python/tests/check_wheel.py wheels/*.whl
           docker run --rm -v "$PWD:/io:ro" -w /io python:3.13-alpine \
             sh -ec 'python -m pip install --no-index wheels/*-musllinux_1_2_x86_64.whl && python -I -m unittest discover -s python/tests -v'
       - uses: actions/upload-artifact@v7
@@ -666,9 +668,9 @@ jobs:
         env:
           PYTHONUTF8: '1'
         run: |
-          python -m pip install abi3audit
+          python -m pip install abi3audit tomli
           abi3audit --strict --report target/python-dist/*.whl
-          python python/tests/check_wheel.py target/python-dist
+          python python/tests/check_wheel.py target/python-dist/*.whl
           python -m pip install --no-index target/python-dist/*.whl
           python python/examples/basic.py
           python -I -m unittest discover -s python/tests -v

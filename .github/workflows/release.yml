@@ -64,7 +64,7 @@ jobs:
           | `language_tokenizer-*-cp310-abi3-musllinux_1_2_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (musl 1.2+); runtime CJK dictionaries |
           | `language_tokenizer-*.tar.gz` | Python source distribution |
 
-          Each archive includes LICENSE.md. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
+          C and WASM archives include LICENSE.md. Python wheels include LICENSE.txt. Both formats include SNOWBALL-LICENSE. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
           EOF
           sed -i "s|@REPO@|$GH_REPO|g; s|@TAG@|$TAG|g" notes.md
           gh run download "$RUN_ID" --pattern 'dist-*' --dir dist

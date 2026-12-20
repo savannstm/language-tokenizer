@@ -70,10 +70,6 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 
-[[example]]
-name = "count"
-required-features = ["count"]
-
 [features]
 full = [
     "count",
@@ -133,6 +129,10 @@ pkg-config = { version = "0.3.34", optional = true }
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 serde_json = "1.0.157"
 unicode-normalization = "0.1.26"
+
+[[example]]
+name = "count"
+required-features = ["count"]
 
 [profile.release]
 panic = "abort"

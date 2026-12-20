@@ -690,17 +690,34 @@ fn lindera_tokens(
         .tokenize(&normalized.text)
         .map_err(|error| Error::NoDictionary(algorithm, error.to_string()))?;
 
-    Ok(normalized.tokens(
-        tokens
-            .iter_mut()
-            .filter(|token| token.surface.chars().any(char::is_alphanumeric))
-            .map(|token| {
-                let replacement = (algorithm == Algorithm::Japanese).then(|| base_form(token)).flatten();
+    let mut segments = Vec::with_capacity(tokens.len());
+    for token in tokens.iter_mut().filter(|token| token.surface.chars().any(char::is_alphanumeric)) {
+        // A dictionary may list a word with a space in it (`Mozilla Foundation`) or give a base form with one;
+        // tokens are words without spaces, so the base form is dropped and the surface is split at its spaces.
+        let replacement = (algorithm == Algorithm::Japanese)
+            .then(|| base_form(token))
+            .flatten()
+            .filter(|form| !form.contains(char::is_whitespace));
+        let range = token.byte_start..token.byte_end;
 
-                (token.byte_start..token.byte_end, replacement)
-            }),
-        !case_sensitive,
-    ))
+        if replacement.is_none() && token.surface.contains(char::is_whitespace) {
+            let base = normalized.text.as_ptr() as usize;
+            segments.extend(
+                normalized.text[range]
+                    .split(char::is_whitespace)
+                    .filter(|piece| !piece.is_empty())
+                    .map(|piece| {
+                        // `piece` is a subslice of the text, so the pointer difference is its byte offset.
+                        let start = piece.as_ptr() as usize - base;
+                        (start..start + piece.len(), None)
+                    }),
+            );
+        } else {
+            segments.push((range, replacement));
+        }
+    }
+
+    Ok(normalized.tokens(segments.into_iter(), !case_sensitive))
 }
 
 /// Dispatches to whichever CJK tokenizer backend is compiled in for `algorithm`. Each match
