@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      startsWith(github.event.workflow_run.head_commit.message, 'Release v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Verify release commit and publish archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          SUBJECT=${MESSAGE%%$'\n'*}
+          [[ "$SUBJECT" =~ ^Release\ v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected Release vX.Y.Z as the commit subject'; exit 1; }
+          [[ "$SUBJECT" == "Release v$VERSION" ]] || { echo "Expected release subject Release v$VERSION"; exit 1; }
+          TAG="v$VERSION"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "$TAG is already released"
+            exit 0
+          fi
+          cat > notes.md <<'EOF'
+          Prebuilt libraries are attached. Start with the README of the part you use:
+
+          - C library: [capi/README.md](https://github.com/@REPO@/blob/@TAG@/capi/README.md)
+          - WASM: [wasm/README.md](https://github.com/@REPO@/blob/@TAG@/wasm/README.md)
+          - Python: [python/README.md](https://github.com/@REPO@/blob/@TAG@/python/README.md)
+          - Rust crate: [README.md](https://github.com/@REPO@/blob/@TAG@/README.md)
+
+          | Archive | Contents |
+          | --- | --- |
+          | `language-tokenizer-std-x86_64-unknown-linux-gnu.tar.gz` | Linux x86_64 C library: `liblanguage_tokenizer.so`, `liblanguage_tokenizer.a`, `include/language_tokenizer/language_tokenizer.h` |
+          | `language-tokenizer-std-x86_64-pc-windows-msvc.tar.gz` | Windows x86_64 C library: `language_tokenizer.dll`, `language_tokenizer.dll.lib`, `language_tokenizer.lib`, `language_tokenizer.pdb`, header |
+          | `language-tokenizer-web-wasm32-unknown-unknown.tar.gz` | Wasm package for `--target web` |
+          | `language_tokenizer-*-cp310-abi3-win_amd64.whl` | Python 3.10+ Windows x86-64 bindings; runtime CJK dictionaries |
+          | `language_tokenizer-*-cp310-abi3-manylinux_2_28_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (glibc 2.28+); runtime CJK dictionaries |
+          | `language_tokenizer-*-cp310-abi3-musllinux_1_2_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (musl 1.2+); runtime CJK dictionaries |
+          | `language_tokenizer-*.tar.gz` | Python source distribution |
+
+          C and WASM archives include LICENSE.md. Python wheels include LICENSE.txt. Both formats include SNOWBALL-LICENSE. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
+          EOF
+          sed -i "s|@REPO@|$GH_REPO|g; s|@TAG@|$TAG|g" notes.md
+          gh run download "$RUN_ID" --pattern 'dist-*' --dir dist
+          mkdir assets
+          find dist -name '*.tar.gz' -exec mv -t assets {} +
+          find dist -name '*.whl' -exec mv -t assets {} +
+          wheels=(assets/*.whl)
+          [[ "${#wheels[@]}" -eq 3 ]]
+          for platform in win_amd64 manylinux_2_28_x86_64 musllinux_1_2_x86_64; do
+            [[ -f "assets/language_tokenizer-$VERSION-cp310-abi3-$platform.whl" ]]
+          done
+          archives=(assets/*.tar.gz)
+          [[ "${#archives[@]}" -eq 4 && -f "${archives[0]}" ]]
+          (cd assets && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$TAG" --target "$SHA" --notes-file notes.md assets/*
+
+  publish-crate:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked

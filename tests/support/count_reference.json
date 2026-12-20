@@ -1,0 +1,194 @@
+[
+ {
+  "name": "english",
+  "words": 12,
+  "chars": 63,
+  "paragraphs": 1
+ },
+ {
+  "name": "english-apostrophes",
+  "words": 8,
+  "chars": 47,
+  "paragraphs": 1
+ },
+ {
+  "name": "typographic-apostrophe",
+  "words": 4,
+  "chars": 26,
+  "paragraphs": 1
+ },
+ {
+  "name": "french",
+  "words": 9,
+  "chars": 57,
+  "paragraphs": 1
+ },
+ {
+  "name": "italian",
+  "words": 7,
+  "chars": 42,
+  "paragraphs": 1
+ },
+ {
+  "name": "german",
+  "words": 6,
+  "chars": 76,
+  "paragraphs": 1
+ },
+ {
+  "name": "russian",
+  "words": 8,
+  "chars": 48,
+  "paragraphs": 1
+ },
+ {
+  "name": "arabic",
+  "words": 6,
+  "chars": 36,
+  "paragraphs": 1
+ },
+ {
+  "name": "hindi",
+  "words": 7,
+  "chars": 23,
+  "paragraphs": 1
+ },
+ {
+  "name": "hyphen",
+  "words": 7,
+  "chars": 52,
+  "paragraphs": 1
+ },
+ {
+  "name": "abbreviations",
+  "words": 14,
+  "chars": 62,
+  "paragraphs": 1
+ },
+ {
+  "name": "numbers",
+  "words": 10,
+  "chars": 56,
+  "paragraphs": 1
+ },
+ {
+  "name": "symbols",
+  "words": 11,
+  "chars": 42,
+  "paragraphs": 1
+ },
+ {
+  "name": "urls",
+  "words": 6,
+  "chars": 62,
+  "paragraphs": 1
+ },
+ {
+  "name": "emoji",
+  "words": 5,
+  "chars": 20,
+  "paragraphs": 1
+ },
+ {
+  "name": "combining",
+  "words": 3,
+  "chars": 17,
+  "paragraphs": 1
+ },
+ {
+  "name": "paragraphs",
+  "words": 8,
+  "chars": 49,
+  "paragraphs": 3
+ },
+ {
+  "name": "chinese",
+  "words": 15,
+  "chars": 15,
+  "paragraphs": 1
+ },
+ {
+  "name": "japanese",
+  "words": 25,
+  "chars": 25,
+  "paragraphs": 1
+ },
+ {
+  "name": "japanese-latin",
+  "words": 9,
+  "chars": 12,
+  "paragraphs": 1
+ },
+ {
+  "name": "korean",
+  "words": 18,
+  "chars": 21,
+  "paragraphs": 1
+ },
+ {
+  "name": "thai",
+  "words": 23,
+  "chars": 24,
+  "paragraphs": 1
+ },
+ {
+  "name": "mixed",
+  "words": 10,
+  "chars": 24,
+  "paragraphs": 1
+ },
+ {
+  "name": "emdash",
+  "words": 6,
+  "chars": 27,
+  "paragraphs": 1
+ },
+ {
+  "name": "slash",
+  "words": 3,
+  "chars": 22,
+  "paragraphs": 1
+ },
+ {
+  "name": "ellipsis",
+  "words": 3,
+  "chars": 23,
+  "paragraphs": 1
+ },
+ {
+  "name": "nbsp",
+  "words": 8,
+  "chars": 15,
+  "paragraphs": 1
+ },
+ {
+  "name": "tabs",
+  "words": 4,
+  "chars": 10,
+  "paragraphs": 1
+ },
+ {
+  "name": "cjk-punct",
+  "words": 15,
+  "chars": 18,
+  "paragraphs": 1
+ },
+ {
+  "name": "halfwidth-katakana",
+  "words": 7,
+  "chars": 6,
+  "paragraphs": 1
+ },
+ {
+  "name": "hangul-latin",
+  "words": 4,
+  "chars": 13,
+  "paragraphs": 1
+ },
+ {
+  "name": "quotes",
+  "words": 7,
+  "chars": 41,
+  "paragraphs": 1
+ }
+]

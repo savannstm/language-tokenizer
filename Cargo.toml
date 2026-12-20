@@ -1,24 +1,78 @@
 [package]
 name = "language-tokenizer"
-version = "0.4.2"
-authors = ["savannstm <savannstm@gmail.com>"]
-edition = "2024"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
 description = "Text tokenizer for linguistic purposes, such as text matching. Supports more than 40 languages, including English, French, Russian, Japanese, Thai etc."
 documentation = "https://docs.rs/language-tokenizer"
 homepage = "https://crates.io/crates/language-tokenizer"
-repository = "https://github.com/savannstm/language-tokenizer"
+repository.workspace = true
 readme = "README.md"
-rust-version = "1.88.0"
-license = "WTFPL"
+rust-version.workspace = true
+license.workspace = true
 keywords = ["tokenizer", "text", "linguistic", "language", "segmenter"]
 categories = ["text-processing"]
-exclude = ["/.gitignore", "/.rustfmt.toml"]
+exclude = [
+    "/.github",
+    "/.gitignore",
+    "/.gitattributes",
+    "/.gitmodules",
+    "/CHANGELOG.md",
+    "/rustfmt.toml",
+    "/3rdparty/snowball/.github",
+    "/3rdparty/snowball/.gitignore",
+    "/3rdparty/snowball/AUTHORS",
+    "/3rdparty/snowball/CONTRIBUTING.rst",
+    "/3rdparty/snowball/GNUmakefile",
+    "/3rdparty/snowball/NEWS",
+    "/3rdparty/snowball/README.rst",
+    "/3rdparty/snowball/ada",
+    "/3rdparty/snowball/charsets",
+    "/3rdparty/snowball/compiler/generator_??*.c",
+    "/3rdparty/snowball/csharp",
+    "/3rdparty/snowball/cxx",
+    "/3rdparty/snowball/dart",
+    "/3rdparty/snowball/doc",
+    "/3rdparty/snowball/examples",
+    "/3rdparty/snowball/go",
+    "/3rdparty/snowball/iconv.py",
+    "/3rdparty/snowball/include",
+    "/3rdparty/snowball/java",
+    "/3rdparty/snowball/javascript",
+    "/3rdparty/snowball/libstemmer",
+    "/3rdparty/snowball/pascal",
+    "/3rdparty/snowball/php",
+    "/3rdparty/snowball/python",
+    "/3rdparty/snowball/rust",
+    "/3rdparty/snowball/tests",
+    "/3rdparty/snowball/zig",
+]
 
-[package.metadata.cargo-machete]
-ignored = ["strum"]
+[workspace]
+members = [".", "capi", "fuzz", "python", "wasm"]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0"
+authors = ["savannstm <savannstm@gmail.com>"]
+edition = "2024"
+repository = "https://github.com/savannstm/language-tokenizer"
+rust-version = "1.89.0"
+license = "WTFPL"
+
+[workspace.lints.clippy]
+assert_is_empty = "allow"
+wildcard_imports = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
 
 [features]
 full = [
+    "count",
     "southeast-asian",
     "snowball",
     "japanese-lindera",
@@ -26,84 +80,90 @@ full = [
     "korean-lindera",
 ]
 
-snowball = [
-    "dep:waken_snowball",
+snowball = ["dep:cc", "dep:unicode-normalization", "dep:unicode-segmentation"]
+system-snowball = ["dep:pkg-config", "dep:unicode-normalization", "dep:unicode-segmentation"]
+
+lindera = ["dep:lindera", "dep:unicode-normalization", "dep:unicode-segmentation"]
+lindera-bundle = ["dep:zip"]
+icu = [
+    "dep:icu_segmenter",
+    "icu_segmenter/compiled_data",
     "dep:unicode-normalization",
     "dep:unicode-segmentation",
 ]
 
-cjk = []
-lindera = []
-icu = []
+japanese-lindera = ["lindera"]
+chinese-lindera = ["lindera"]
+korean-lindera = ["lindera"]
 
-japanese-lindera = ["dep:lindera", "dep:lindera-analysis", "cjk", "lindera"]
-chinese-lindera = ["dep:lindera", "dep:lindera-analysis", "cjk", "lindera"]
-korean-lindera = ["dep:lindera", "dep:lindera-analysis", "cjk", "lindera"]
+japanese-icu = ["icu"]
+chinese-icu = ["icu"]
 
-japanese-icu = [
-    "dep:icu_segmenter",
-    "dep:itertools",
-    "icu_segmenter/compiled_data",
-    "icu_segmenter/auto",
-    "cjk",
-    "icu",
-]
-chinese-icu = [
-    "dep:icu_segmenter",
-    "dep:itertools",
-    "icu_segmenter/compiled_data",
-    "icu_segmenter/auto",
-    "cjk",
-    "icu",
-]
+japanese-lindera-embed-ipadic = ["japanese-lindera", "lindera/embed-ipadic"]
+japanese-lindera-embed-ipadic-neologd = ["japanese-lindera", "lindera/embed-ipadic-neologd"]
+japanese-lindera-embed-unidic = ["japanese-lindera", "lindera/embed-unidic"]
+chinese-lindera-embed = ["chinese-lindera", "lindera/embed-cc-cedict"]
+korean-lindera-embed = ["korean-lindera", "lindera/embed-ko-dic"]
 
-japanese-lindera-embed-ipadic = [
-    "japanese-lindera",
-    "lindera/embed-ipadic",
-    "lindera-analysis/embed-ipadic",
-]
-japanese-lindera-embed-ipadic-neologd = [
-    "japanese-lindera",
-    "lindera/embed-ipadic-neologd",
-    "lindera-analysis/embed-ipadic-neologd",
-]
-japanese-lindera-embed-unidic = [
-    "japanese-lindera",
-    "lindera/embed-unidic",
-    "lindera-analysis/embed-unidic",
-]
-chinese-lindera-embed = [
-    "chinese-lindera",
-    "lindera/embed-cc-cedict",
-    "lindera-analysis/embed-cc-cedict",
-]
-korean-lindera-embed = [
-    "korean-lindera",
-    "lindera/embed-ko-dic",
-    "lindera-analysis/embed-ko-dic",
-]
+southeast-asian = ["icu"]
 
-southeast-asian = [
-    "dep:icu_segmenter",
-    "dep:itertools",
-    "icu_segmenter/compiled_data",
-    "icu_segmenter/lstm",
-    "icu",
-]
+count = ["dep:unicode-segmentation"]
 
 serde = ["dep:serde"]
 
 [dependencies]
-icu_segmenter = { version = "2.3.0", optional = true }
-itertools = { version = "0.15.0", optional = true }
-lindera = { version = "6.2.0", optional = true }
-lindera-analysis = { version = "6.2.0", optional = true }
-num_enum = "0.7.6"
-serde = { version = "1.0.229", optional = true, features = ["derive"] }
-strsim = "0.11.1"
-strum = { version = "0.28.0", features = ["strum_macros"] }
-strum_macros = "0.28.0"
-thiserror = "2.0.21"
-unicode-normalization = { version = "0.1.25", optional = true }
-unicode-segmentation = { version = "1.13.3", optional = true }
-waken_snowball = { version = "0.1.0", optional = true }
+icu_segmenter = { version = "2.4.0", optional = true, default-features = false }
+lindera = { version = "7.4.2", optional = true }
+serde = { version = "1.0.230", optional = true, features = ["derive"] }
+unicode-normalization = { version = "0.1.26", optional = true }
+unicode-segmentation = { version = "1.14.0", optional = true }
+zip = { version = "9.10.0", optional = true, default-features = false, features = [
+    "deflate-flate2-zlib-rs",
+] }
+
+[build-dependencies]
+cc = { version = "1.15.0", optional = true }
+pkg-config = { version = "0.3.34", optional = true }
+
+[dev-dependencies]
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+serde_json = "1.0.157"
+unicode-normalization = "0.1.26"
+
+[[example]]
+name = "count"
+required-features = ["count"]
+
+[profile.release]
+panic = "abort"
+
+[profile.dist]
+inherits = "release"
+opt-level = 2
+debug = 2
+
+[profile.opt]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.size]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.python-dev]
+inherits = "dev"
+panic = "unwind"
+
+[profile.python-dist]
+inherits = "release"
+panic = "unwind"
+
+[lints]
+workspace = true

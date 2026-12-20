@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>language-tokenizer WASM demo</title>
+        <style>
+            body {
+                font-family: system-ui, sans-serif;
+                max-width: 760px;
+                margin: 2rem auto;
+                padding: 0 1rem;
+            }
+            label {
+                display: block;
+                font-weight: 600;
+                margin-top: 1rem;
+            }
+            input,
+            select,
+            textarea {
+                width: 100%;
+                font: inherit;
+                padding: 0.5rem;
+                margin-top: 0.25rem;
+            }
+            pre {
+                background: #f4f4f6;
+                padding: 1rem;
+                overflow-x: auto;
+                border-radius: 6px;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>language-tokenizer WASM example</h1>
+        <p>
+            Build with <code>wasm-pack build wasm --target web --out-dir pkg</code> and serve <code>wasm/</code> over
+            HTTP (for example <code>python3 -m http.server --directory wasm 8080</code>).
+        </p>
+
+        <label>
+            Algorithm
+            <select id="algorithm"></select>
+        </label>
+        <label>
+            Text
+            <textarea id="haystack" rows="3">The quick brown foxes jumped quickly over lazy dogs.</textarea>
+        </label>
+        <label>
+            Query
+            <input id="needle" type="text" value="jump dog" />
+        </label>
+        <pre id="output">Loading WASM...</pre>
+
+        <script type="module">
+            import init, {
+                Algorithm,
+                MatchMode,
+                algorithmName,
+                findAllMatches,
+                tokenize,
+            } from "../pkg/language_tokenizer_wasm.js";
+
+            await init();
+
+            const select = document.getElementById("algorithm");
+            const haystackInput = document.getElementById("haystack");
+            const needleInput = document.getElementById("needle");
+            const output = document.getElementById("output");
+
+            for (const [key, value] of Object.entries(Algorithm)) {
+                if (typeof value === "number") {
+                    const opt = document.createElement("option");
+                    opt.value = String(value);
+                    opt.textContent = algorithmName(value);
+                    if (value === Algorithm.English) opt.selected = true;
+                    select.appendChild(opt);
+                }
+            }
+
+            function run() {
+                const alg = Number(select.value);
+                try {
+                    const hay = tokenize(haystackInput.value, alg, false);
+                    const ndl = tokenize(needleInput.value, alg, false);
+                    const matches = findAllMatches(hay, ndl, alg, MatchMode.both(0.75), true);
+                    output.textContent = JSON.stringify({ tokens: hay, needle: ndl, matches }, null, 2);
+                } catch (err) {
+                    output.textContent = `Error: ${err.message ?? err}`;
+                }
+            }
+
+            select.addEventListener("change", run);
+            haystackInput.addEventListener("input", run);
+            needleInput.addEventListener("input", run);
+            run();
+        </script>
+    </body>
+</html>

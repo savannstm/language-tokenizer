@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "language-tokenizer"
+dynamic = ["version"]
+requires-python = ">=3.10"
+description = "Linguistic tokenization and text matching for more than 40 languages"
+readme = "README.md"
+license = "WTFPL"
+license-files = ["LICENSE.txt", "SNOWBALL-LICENSE"]
+
+[tool.maturin]
+python-source = "bindings"
+module-name = "language_tokenizer._native"
+profile = "python-dist"

@@ -1,0 +1,3 @@
+[submodule "3rdparty/snowball"]
+	path = 3rdparty/snowball
+	url = https://github.com/snowballstem/snowball.git

@@ -1,0 +1,53 @@
+[package]
+name = "language-tokenizer-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Python bindings for language-tokenizer."
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[features]
+default = ["full", "lindera-bundle"]
+full = [
+    "count",
+    "southeast-asian",
+    "snowball",
+    "japanese-lindera",
+    "chinese-lindera",
+    "korean-lindera",
+]
+count = ["language-tokenizer-core/count"]
+snowball = ["language-tokenizer-core/snowball"]
+system-snowball = ["language-tokenizer-core/system-snowball"]
+lindera = ["language-tokenizer-core/lindera"]
+lindera-bundle = ["language-tokenizer-core/lindera-bundle"]
+icu = ["language-tokenizer-core/icu"]
+japanese-lindera = ["language-tokenizer-core/japanese-lindera"]
+chinese-lindera = ["language-tokenizer-core/chinese-lindera"]
+korean-lindera = ["language-tokenizer-core/korean-lindera"]
+japanese-icu = ["language-tokenizer-core/japanese-icu"]
+chinese-icu = ["language-tokenizer-core/chinese-icu"]
+japanese-lindera-embed-ipadic = ["japanese-lindera", "language-tokenizer-core/japanese-lindera-embed-ipadic"]
+japanese-lindera-embed-ipadic-neologd = [
+    "japanese-lindera",
+    "language-tokenizer-core/japanese-lindera-embed-ipadic-neologd",
+]
+japanese-lindera-embed-unidic = ["japanese-lindera", "language-tokenizer-core/japanese-lindera-embed-unidic"]
+chinese-lindera-embed = ["chinese-lindera", "language-tokenizer-core/chinese-lindera-embed"]
+korean-lindera-embed = ["korean-lindera", "language-tokenizer-core/korean-lindera-embed"]
+southeast-asian = ["language-tokenizer-core/southeast-asian"]
+
+[dependencies]
+language-tokenizer-core = { package = "language-tokenizer", path = "..", default-features = false }
+pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
+
+[lints]
+workspace = true

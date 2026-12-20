@@ -1,0 +1,65 @@
+[package]
+name = "language-tokenizer-fuzz"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+
+[[bin]]
+name = "tokenize"
+path = "fuzz_targets/tokenize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "count"
+path = "fuzz_targets/count.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capi"
+path = "fuzz_targets/capi.rs"
+test = false
+doc = false
+bench = false
+
+# Features are crate-wide, so the tokenize harness with Lindera is a separate bin and build.
+[[bin]]
+name = "lindera"
+path = "fuzz_targets/lindera.rs"
+required-features = ["lindera"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+required-features = ["bundle"]
+test = false
+doc = false
+bench = false
+
+[features]
+lindera = [
+    "language-tokenizer/japanese-lindera-embed-ipadic",
+    "language-tokenizer/chinese-lindera-embed",
+    "language-tokenizer/korean-lindera-embed",
+]
+bundle = [
+    "language-tokenizer/korean-lindera",
+    "language-tokenizer/lindera-bundle",
+    "dep:zip",
+]
+
+[dependencies]
+afl = "0.19.2"
+language-tokenizer = { path = "..", features = ["snowball", "japanese-icu", "chinese-icu", "southeast-asian", "count"] }
+lt-capi = { package = "language-tokenizer-capi", path = "../capi" }
+unicode-normalization = "0.1.26"
+zip = { version = "9.10.0", default-features = false, optional = true }
+
+[lints]
+workspace = true
