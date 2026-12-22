@@ -1,3 +1,9 @@
+## 1.0.2
+
+### Fixed
+
+- The crates.io package now includes the Snowball sources required to build with the `snowball` feature.
+
 ## 1.0.1
 
 ### Fixed

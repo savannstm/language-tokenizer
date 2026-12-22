@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "language-tokenizer"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "cc",
  "icu_segmenter",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "language-tokenizer-capi"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "language-tokenizer",
 ]
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "language-tokenizer-python"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "language-tokenizer",
  "pyo3",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "language-tokenizer-wasm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "js-sys",
  "language-tokenizer",
