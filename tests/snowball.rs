@@ -845,6 +845,26 @@ fn esperanto_elided_vowels_match_their_full_words() {
     let tokens = tokenize("l\u{ad}'mondo", Algorithm::Esperanto, false).unwrap();
     let positions: Vec<_> = tokens.iter().map(|t| (t.text.as_str(), t.start, t.len)).collect();
     assert_eq!(positions, [("la", 0, 2), ("mond", 3, 5)]);
+
+    // The word starts with characters that aren't the `l`, and a joiner after the apostrophe removes the one-to-one match.
+    let tokens = tokenize("r'\u{203f}\u{5f3}l'\u{200d}\u{5d1}", Algorithm::Esperanto, false).unwrap();
+    let la = tokens.iter().find(|t| t.text == "la").expect("the split `la`");
+    assert_eq!((la.start, la.len), (4, 1));
+}
+
+#[test]
+fn irish_unstemmed_long_word_keeps_no_hyphen_in_either_case_mode() {
+    // Over `MAX_STEMMED_BYTES` the stemmer is skipped, and the lowercase path must not keep the hyphen of `n-eh`.
+    let word = format!("nEh{}", "r".repeat(1000));
+    let folded = tokenize(&word, Algorithm::Irish, false).unwrap();
+    let sensitive = tokenize(&word, Algorithm::Irish, true).unwrap();
+
+    assert!(!folded[0].text.contains('-'));
+    assert_eq!(folded[0].text.to_lowercase(), sensitive[0].text.to_lowercase());
+
+    // `İ` lowercases to `i` as elsewhere, not to `i` and a combining dot.
+    let dotted = tokenize(&"İ".repeat(1001), Algorithm::Irish, false).unwrap();
+    assert_eq!(dotted[0].text, "i".repeat(1001));
 }
 
 #[test]

@@ -4,7 +4,7 @@ WebAssembly bindings for [`language-tokenizer`](..).
 
 ## Installation
 
-For browsers, extract `language-tokenizer-web-wasm32-unknown-unknown.tar.gz` from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest) into `wasm/pkg/`. To build either target from the repository root, use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
+For browsers, install `language-tokenizer-web-wasm32-unknown-unknown.tar.gz` from [Releases](https://github.com/savannstm/language-tokenizer/releases/latest). To build either target from the repository root, use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
 
 ```sh
 wasm-pack build wasm --release --target web

@@ -67,3 +67,10 @@ fn every_bmp_scalar_gives_consistent_counts() {
         }
     }
 }
+
+#[test]
+fn sentence_boundary_inside_a_grapheme_is_not_counted() {
+    // UAX #29 breaks a sentence after `։`, but the Thai mark joins it into one grapheme, so the word has one sentence.
+    let counts = count("a\u{589}\u{e33}b", Algorithm::None, CjkMode::Office).unwrap();
+    assert_eq!((counts.chars, counts.sentences), (3, 1));
+}

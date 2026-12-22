@@ -25,7 +25,7 @@ use std::slice;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::matcher::lowercase_into;
+use crate::matcher::{lowercase_chars, lowercase_into};
 use crate::segmenter::Normalized;
 use crate::types::{Algorithm, Error, Token};
 use crate::{char_offsets, normalize_punctuation};
@@ -370,6 +370,12 @@ fn stem_text(
             std::mem::take(lowercased)
         }
         None if case_sensitive => bare.to_owned(),
+        // `lowercased` has Irish's hyphen (`n-athair`) for the stemmer, which an unstemmed word must not keep.
+        None if algorithm == Algorithm::Irish => {
+            lowercased.clear();
+            lowercased.extend(lowercase_chars(bare));
+            std::mem::take(lowercased)
+        }
         None => std::mem::take(lowercased),
     }
 }
@@ -451,18 +457,32 @@ fn split_la<'a>(
         .or_else(|| part.strip_prefix("L'"))
         .filter(|rest| rest.contains(char::is_alphanumeric))?;
     let is_apostrophe = |c| normalize_punctuation(c) == '\'';
-
-    // The `l` may be followed by ignorable characters in the original: `l\u{ad}'`.
-    let before = if one_to_one {
-        1
+    // Cleaning drops characters from `part`, so without a one-to-one match the `l` is the letter that the next apostrophe
+    // follows, with only ignorable characters between them: `l\u{ad}'` keeps the ignorable one in its token. Other
+    // apostrophes before it, such as a Hebrew geresh, don't count.
+    let (l_start, l_len, apostrophe) = if one_to_one {
+        (*part_start, 1, *part_start + 1)
     } else {
-        trimmed
-            .chars()
-            .skip((*part_start - start) as usize)
-            .position(is_apostrophe)
-            .unwrap_or(1) as u32
-    }
-    .min(part_len.saturating_sub(1).max(1));
+        let (mut l, mut apostrophe) = (None, None);
+        for (index, c) in trimmed.chars().skip((*part_start - start) as usize).enumerate() {
+            if is_apostrophe(c) {
+                if l.is_some() {
+                    apostrophe = Some(index);
+                    break;
+                }
+            } else if matches!(c, 'l' | 'L') {
+                l = Some(index);
+            } else if c.is_alphanumeric() {
+                l = None;
+            }
+        }
+        let (l, apostrophe) = (l?, apostrophe?);
+        (
+            *part_start + l as u32,
+            (apostrophe - l) as u32,
+            *part_start + apostrophe as u32,
+        )
+    };
     let text = if case_sensitive && part.starts_with('L') {
         if !rest.chars().any(char::is_lowercase) && rest.chars().any(char::is_uppercase) {
             "LA"
@@ -474,13 +494,14 @@ fn split_la<'a>(
     };
     let token = Token {
         text: text.to_owned(),
-        start: *part_start,
-        len: before,
+        start: l_start,
+        len: l_len,
     };
 
-    if *part_len > before + 1 {
-        *part_start += before + 1;
-        *part_len -= before + 1;
+    let end = *part_start + *part_len;
+    if apostrophe + 1 < end {
+        *part_start = apostrophe + 1;
+        *part_len = end - *part_start;
     }
 
     Some((token, rest))

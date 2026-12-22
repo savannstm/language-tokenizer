@@ -73,8 +73,21 @@ const fn is_asian(c: char) -> bool {
 pub fn count(text: &str, algorithm: Algorithm, cjk: CjkMode) -> Result<Counts, Error> {
     let words = count_words(text, algorithm, cjk)?;
 
-    let (mut chars, mut chars_no_spaces) = (0, 0);
-    for first in text.graphemes(true).filter_map(|grapheme| grapheme.chars().next()) {
+    let (mut chars, mut chars_no_spaces, mut sentences) = (0, 0, 0);
+    // A sentence boundary inside a grapheme cluster (UAX #29 breaks after `։` before a Thai mark) is not one a reader
+    // sees, so a sentence counts only where it starts a grapheme.
+    // `unicode_sentences` yields subslices of `text`, so the pointer difference is the byte offset.
+    let mut sentence_starts = text
+        .unicode_sentences()
+        .map(|sentence| sentence.as_ptr() as usize - text.as_ptr() as usize)
+        .peekable();
+    for (byte, grapheme) in text.grapheme_indices(true) {
+        while let Some(start) = sentence_starts.next_if(|&start| start <= byte) {
+            sentences += usize::from(start == byte);
+        }
+        let Some(first) = grapheme.chars().next() else {
+            continue;
+        };
         if is_line_break(first) {
             continue;
         }
@@ -92,7 +105,7 @@ pub fn count(text: &str, algorithm: Algorithm, cjk: CjkMode) -> Result<Counts, E
         words,
         chars,
         chars_no_spaces,
-        sentences: text.unicode_sentences().count(),
+        sentences,
         paragraphs,
     })
 }

@@ -47,12 +47,7 @@ jobs:
             exit 0
           fi
           cat > notes.md <<'EOF'
-          Prebuilt libraries are attached. Start with the README of the part you use:
-
-          - C library: [capi/README.md](https://github.com/@REPO@/blob/@TAG@/capi/README.md)
-          - WASM: [wasm/README.md](https://github.com/@REPO@/blob/@TAG@/wasm/README.md)
-          - Python: [python/README.md](https://github.com/@REPO@/blob/@TAG@/python/README.md)
-          - Rust crate: [README.md](https://github.com/@REPO@/blob/@TAG@/README.md)
+          Prebuilt libraries are attached. See the [CHANGELOG](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md) for details.
 
           | Archive | Contents |
           | --- | --- |
@@ -63,8 +58,6 @@ jobs:
           | `language_tokenizer-*-cp310-abi3-manylinux_2_28_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (glibc 2.28+); runtime CJK dictionaries |
           | `language_tokenizer-*-cp310-abi3-musllinux_1_2_x86_64.whl` | Python 3.10+ Linux x86-64 bindings (musl 1.2+); runtime CJK dictionaries |
           | `language_tokenizer-*.tar.gz` | Python source distribution |
-
-          C and WASM archives include LICENSE.md. Python wheels include LICENSE.txt. Both formats include SNOWBALL-LICENSE. SHA256SUMS.txt lists the SHA-256 of each archive and wheel. All changes: [CHANGELOG.md](https://github.com/@REPO@/blob/@TAG@/CHANGELOG.md)
           EOF
           sed -i "s|@REPO@|$GH_REPO|g; s|@TAG@|$TAG|g" notes.md
           gh run download "$RUN_ID" --pattern 'dist-*' --dir dist

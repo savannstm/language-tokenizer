@@ -1,3 +1,11 @@
+## 1.0.1
+
+### Fixed
+
+- Esperanto `l'` tokens no longer land on the wrong characters or come out empty when a joiner or soft hyphen sits in the word.
+- Irish words the stemmer skips, over 1000 bytes, no longer keep a hyphen in lowercase tokens, so they match the case-sensitive output.
+- `count` no longer counts a sentence that starts inside a grapheme cluster, so sentences never outnumber characters.
+
 ## 1.0.0
 
 ### Changed

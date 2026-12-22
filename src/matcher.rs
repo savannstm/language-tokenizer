@@ -19,7 +19,7 @@ use std::ops::Range;
 
 use crate::types::{Algorithm, MatchMode, MatchResult, Token};
 
-fn lowercase_chars(s: &str) -> impl Iterator<Item = char> + '_ {
+pub fn lowercase_chars(s: &str) -> impl Iterator<Item = char> + '_ {
     // Unicode lowercases `İ` to `i` and a combining dot, which then matches no other spelling of the word.
     s.chars().flat_map(|c| if c == 'İ' { 'i' } else { c }.to_lowercase())
 }
